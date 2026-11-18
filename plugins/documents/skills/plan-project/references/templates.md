@@ -84,7 +84,10 @@ gitleaks pre-commit + CI; host-specific values from env or gitignored
 overrides, never hardcoded.]
 
 ## Conventions
-[Stack, style, testing. Host-neutral.]
+[Stack, style, testing. Host-neutral. If the project may run parallel
+agents or a PR workflow: one branch per task (`task/<slug>`), one PR per
+task, no direct commits to main, never push to a branch you didn't
+create.]
 
 ## Verification gate
 A change is only done when: tests pass, lint passes, typecheck passes (if
@@ -168,7 +171,10 @@ gitleaks pre-commit + CI; host-specific values from env or gitignored
 overrides, never hardcoded.]
 
 ## Conventions
-[Stack, style, testing. Host-neutral.]
+[Stack, style, testing. Host-neutral. If the project may run parallel
+agents or a PR workflow: one branch per task (`task/<slug>`), one PR per
+task, no direct commits to main, never push to a branch you didn't
+create.]
 
 ## Behavioural rules for Claude in this repo
 1. Before implementing any task, raise at least one risk, gap, or

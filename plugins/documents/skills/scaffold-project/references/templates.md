@@ -15,7 +15,7 @@ Table of contents:
 2. STATE.md
 3. JOURNAL.md
 4. Milestone template (with decision-gate table)
-5. prompts/spec-review.md (four rituals)
+5. prompts/spec-review.md (five rituals)
 6. ops/ starters
 7. artifacts/ starter
 8. issues/ starter (with issue template)
@@ -60,6 +60,12 @@ undo  5. Disagreement calibration — reasons over verdicts, no performative
 nitpicking  6. Security/citizenship check on every spec and change
 [7. Optional: teaching mode — name the concept being practised, if the
 project has a stated learning goal.]
+[8. Optional: multi-agent lanes — when work is split across parallel
+agents, each agent owns exactly one claimed task and one branch/worktree,
+writes only its own STATE.md lane and lane-tagged JOURNAL entries, and
+never edits another lane's task markers. The orchestrator (main session)
+owns dispatch and integration; milestone sign-off stays single-threaded
+and user-gated.]
 ```
 
 ## 2. STATE.md
@@ -74,9 +80,14 @@ project has a stated learning goal.]
   code repo exists yet, no milestones drafted — this was scaffolding only.
 
 **In flight**
-- Nothing.
+[One row per lane. A solo session is just one lane. When running parallel
+agents, each lane overwrites ONLY its own row — never another lane's.]
+| Lane | Owner | Branch/worktree | Status |
+|---|---|---|---|
+| — | — | — | nothing in flight |
 
 **Very next action**
+[Orchestrator/main session owns this section.]
 - Run `/documents:plan-project` to elaborate the idea, decide the stack, and
   draft the first milestones (including creating the public code repo).
 ```
@@ -93,6 +104,11 @@ Entry format:
 - **Surprises:** anything that didn't behave as expected
 - **Next:** the literal next command or step
 - **Uncertain:** things Claude flagged as unsure (review these!)
+
+When running parallel agents, tag each entry's heading with its lane —
+`## Session N — date (lane: <name>)` — and re-read the file's tail before
+appending so another lane's entry isn't overwritten. Solo sessions can
+drop the tag.
 
 ---
 
@@ -131,7 +147,25 @@ say so explicitly: "Not applicable — no new surface/secrets/auth/input in
 this milestone." Never leave this section silently blank.]
 
 ## Tasks
-- [ ] …    [markers: [ ] todo, [x] done, [~] in progress, [!] blocked]
+- [ ] …    [markers: [ ] todo, [x] done, [~] in progress, [!] blocked;
+  a claimed task tags its lane: `[~](lane: api)` — one lane per task,
+  never touch another lane's marker]
+
+## Execution plan (fill when tasks may run in parallel — omit for solo work)
+- **Model:** solo | parallel (N lanes)
+- **Task ownership:** every parallel task claims a lane and a declared file
+  scope — the files/dirs it may touch. If two tasks' scopes overlap,
+  sequence them; don't rely on merges to sort it out.
+  | Task | Lane | May touch | Depends on |
+  |---|---|---|---|
+  | … | … | … | … |
+- **Contract tasks first:** shared types, interfaces, API shapes, and file
+  layout land solo BEFORE the parallel split — workers build against
+  settled contracts, not each other's guesses.
+- **Integration:** one branch/worktree per task (`task/<nn>-<slug>`), one
+  PR per task, merged in the order above; full verification gate after
+  each merge and again before sign-off. The orchestrator integrates;
+  workers never rebase against a moving main.
 
 ## Explicitly out of scope (deferred)
 - … → M(NN+1)
@@ -160,7 +194,7 @@ The last box is the user's call, not Claude's — Status only moves to DONE
 after the user has actually said so.)_
 ```
 
-## 5. prompts/spec-review.md — the four rituals
+## 5. prompts/spec-review.md — the five rituals
 
 ```markdown
 # Spec Review Prompt (its OWN session — no implementation allowed)
@@ -175,7 +209,11 @@ Your ONLY job is to find problems with this spec. Do not implement. Check:
 6. Steelman one alternative — strongest different approach; does it hold?
 7. Security/citizenship — new path to any upstream API, wider public
    surface, secrets touched, or a security invariant weakened? AI paths too.
-Rank findings by severity. Zero findings across seven categories is
+8. Parallel safety — if the spec's execution plan runs tasks concurrently:
+   does any pair of tasks claim overlapping file scope? Are shared
+   interfaces/types/API shapes sequenced to land first, solo? Is the
+   integration order named, with one branch and one merge gate per task?
+Rank findings by severity. Zero findings across all categories is
 suspicious; look harder. Finish by rewriting the milestone's "Risks raised
 at critique gate" section.
 
@@ -223,6 +261,24 @@ Overwrite STATE.md (max 15 lines), append a JOURNAL.md entry in the standard
 format, update milestone task markers. List anything uncertain under
 "Uncertain", and list any public-repo files touched with confirmation each
 passed the scrub gate. Show the diffs.
+
+---
+
+# Parallel Dispatch & Integration Prompt (orchestrator session only — run
+when a milestone's execution plan says parallel)
+
+Read CLAUDE.md, STATE.md, and `milestones/NN-<name>.md`'s Execution plan.
+Dispatch: for each unclaimed task whose dependencies have merged, spawn one
+worker on its own branch/worktree (`task/<nn>-<slug>`). Brief each worker
+with ONLY what its task needs — the relevant spec excerpt, the settled
+decisions, and its declared file scope — never the whole planning history.
+Workers claim their task by marking it `[~]` with their lane tag and writing
+only their own STATE.md lane. Integrate: as branches return, merge in the
+execution plan's order, running the full verification gate after each merge
+and resolving conflicts yourself — never ask a worker to rebase against a
+moving main. Update task markers and JOURNAL as each lane lands. Workers do
+not touch tasks outside their claim, do not edit another lane's state, and
+do not mark the milestone DONE — sign-off stays single-threaded.
 ```
 
 ## 6. ops/ starters (private repo)

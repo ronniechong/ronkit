@@ -122,6 +122,19 @@ reviewed a plain-language **milestone summary** (what shipped, decisions
 made, deviations, where to look) and actually said so. Claude checks its own
 boxes; only the user checks the last one.
 
+When a milestone's tasks could run concurrently, record an **execution
+plan** in the spec: which tasks are parallel-safe (disjoint file scope —
+state the files/dirs each task may touch, don't imply it), which are
+serial, and which are **contract tasks** — shared types, interfaces, API
+shapes, file layout — that must land first, solo, before the parallel
+split. Name the integration order and the merge gate (one branch/worktree
+per task, one PR each, full verification gate per merge). Parallelism only
+earns its keep when file scopes are disjoint — if two candidate tasks
+touch the same files, sequence them rather than hoping merges sort it out.
+Default to solo for small milestones; orchestrating two half-day tasks
+costs more than it saves. Sign-off and integration stay single-threaded
+either way — they're the synchronization point, not a bottleneck.
+
 Each milestone spec is reviewed in a DEDICATED spec-review session (see the
 project's prompts/spec-review.md) before implementation — offer to run it.
 Closing a milestone gets its own dedicated pass too (the sign-off ritual in
