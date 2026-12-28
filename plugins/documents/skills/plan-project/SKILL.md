@@ -31,6 +31,21 @@ this skill fills them, decision by decision, **writing as it goes**.
   ops/runbook.md) from the public repo. See scaffold-project's "The scrub
   gate" section for the full rule and the mechanical check.
 
+## Size check first
+
+Look for `planning/map.md` in the working docs.
+
+- **Map finished** (every question settled, nothing "Not clear yet"): read
+  the answers and treat them as settled. Skip what they cover and go on to
+  the risk register and milestones.
+- **Map unfinished:** say so and suggest `/documents:pathfinder` to continue
+  it. If the user would rather go ahead, list what is still unanswered as
+  risks.
+- **No map:** plan here as normal. If elaborating turns up more than about
+  eight open questions, or some that can't be asked properly yet, suggest
+  `/documents:pathfinder` once and let the user choose. Say nothing about it
+  for smaller projects.
+
 ## The planning arc (adapt order to the user; skip what's already done)
 
 ### 0. Repo & stack — the earliest milestone, not a pre-req interview

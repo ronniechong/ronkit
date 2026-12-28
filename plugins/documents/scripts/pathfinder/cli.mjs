@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Usage: node cli.mjs <build|check|next> [planning folder] [--json]
+//        node cli.mjs format
 // Exit codes: 0 fine, 1 the files have mistakes, 2 used wrongly.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { build } from "./build.mjs";
 import { readPlanning } from "./read.mjs";
 import { check, next } from "./plan.mjs";
@@ -15,8 +16,12 @@ function stop(message) {
   console.error(message);
   process.exit(2);
 }
+if (command === "format") {
+  console.log(readFileSync(new URL("format.md", import.meta.url), "utf8"));
+  process.exit(0);
+}
 if (!["build", "check", "next"].includes(command) || extra.length || dir.startsWith("-"))
-  stop("Usage: node cli.mjs <build|check|next> [planning folder] [--json]");
+  stop("Usage: node cli.mjs <build|check|next> [planning folder] [--json], or: node cli.mjs format");
 if (!existsSync(dir) || !statSync(dir).isDirectory()) stop(`No planning folder at "${dir}"`);
 
 const planning = readPlanning(dir), { problems, warnings } = check(planning);

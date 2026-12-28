@@ -32,6 +32,7 @@ Scan back through the session for anything not yet reflected in the doc:
 - Append one concise History Log entry: timestamp + what shipped/changed + what's next. Keep it short — a status update, not a narrative walkthrough of debugging steps or dead ends. The "what's next" clause is what makes the entry resumable; write it assuming the reader has zero memory of this session.
 - Add Decision Log entries for any new design decisions, if the doc has that section.
 - Do not touch sections unrelated to this session's work.
+- If the project has a `planning/map.md`, save any answer the user confirmed this session to its question file, then follow "Ending a session" in the pathfinder skill (`${CLAUDE_PLUGIN_ROOT}/skills/pathfinder/SKILL.md`), which rebuilds the page. A question discussed but not confirmed stays open; note where it got to in its Conversation section.
 
 ## 4. Check for uncommitted work
 
