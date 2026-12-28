@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { checkAction, checkAnswer, checkScriptResult, checkTask, checkTasks } from "./shapes.mjs";
 
 const SHA = "a1b2c3d4e5".repeat(4);
-const PII = "jo@example.com";
+const PII = "jo@example.com", PLAIN_NAME = "JoExample";
 const STATUSES = {
   "Backlog": ["waiting"], "Ready": ["waiting"], "Building": ["build", "check", "fix"],
   "Review": ["review", "gate", "merge", "verify"], "Needs you": ["question", "ready_to_merge"], "Done": ["merged", "cancelled"]
@@ -68,15 +68,21 @@ test("every good example is accepted", () => {
   for (const c of cases) assert.deepEqual(c.run(c.good), [], c.name);
 });
 
-test("a missing, wrong or extra field is refused and named", () => {
+test("a missing, wrong or extra field is refused, and its place is named", () => {
   for (const c of cases) for (const p of keys(c.good)) {
     const name = label(c.root, c.good, p);
     if (!Array.isArray(get(c.good, p.slice(0, -1)))) refused(c.run(edit(c.good, p, (o, k) => delete o[k])), name);
     refused(c.run(edit(c.good, p, (o, k) => { o[k] = {}; })), name);
   }
-  for (const c of cases) for (const p of objects(c.good)) {
-    refused(c.run(withExtra(c.good, p, "extra_field")), "extra_field", label(c.root, c.good, p));
-    for (const key of ["toString", "__proto__"]) refused(c.run(withExtra(c.good, p, key)), key);
+  for (const c of cases) for (const p of objects(c.good)) for (const key of ["extra_field", "toString", "__proto__"])
+    refused(c.run(withExtra(c.good, p, key)), `${label(c.root, c.good, p)} must not have an unknown field`);
+});
+
+test("a known field in the wrong place is named", () => {
+  const known = new Set(cases.flatMap(c => keys(c.good).map(p => p.at(-1))).filter(key => !/^\d+$/.test(key)));
+  for (const key of known) {
+    const [c, p] = cases.flatMap(c => objects(c.good).map(p => [c, p])).find(([c, p]) => !Object.hasOwn(get(c.good, p), key));
+    refused(c.run(withExtra(c.good, p, key)), `${label(c.root, c.good, p)} must not have the field "${key}"`);
   }
 });
 
@@ -84,14 +90,14 @@ test("personal data in any value or key name is never repeated", () => {
   const all = [];
   for (const c of cases) {
     for (const p of keys(c.good)) all.push(c.run(edit(c.good, p, (o, k) => { o[k] = PII; })));
-    for (const p of objects(c.good)) all.push(c.run(withExtra(c.good, p, PII)));
+    for (const p of objects(c.good)) for (const name of [PII, PLAIN_NAME]) all.push(c.run(withExtra(c.good, p, name)));
     all.push(c.run(PII));
   }
   for (const name of [PII, `${PII}-9`]) all.push(checkAnswer(name, sent({})), checkScriptResult(name, sent({})), checkTasks([task("Ready", name)]));
   all.push(checkTasks([task("Ready", "waiting", { number: PII })]), checkTasks([task("Ready", "waiting", { blockedBy: [PII] })]));
   assert.ok(all.every(Array.isArray));
   assert.ok(all.some(p => p.length));
-  assert.equal(JSON.stringify(all).includes(PII), false);
+  for (const name of [PII, PLAIN_NAME]) assert.equal(JSON.stringify(all).includes(name), false);
 });
 
 test("no JSON value, anywhere, makes a check throw", () => {

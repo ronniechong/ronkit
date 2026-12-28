@@ -37,8 +37,14 @@ const listOf = (item, min = 0) => (value, at) => {
   return Array.from(value, (v, i) => item(v, `${at}[${i}]`)).flat();
 };
 
-// A field name can hold personal information too, so only a plain word is repeated.
-const nameOf = key => /^[a-z_]{1,30}$/i.test(key) ? `the field "${key}"` : "a field with an unusual name";
+// A field name can hold personal information too, even a plain word, so only the names used here are repeated.
+const FIELDS = [
+  "number", "type", "areas", "size", "risk", "wave", "blockedBy", "status", "step", "stopped", "attempt", "round",
+  "checkFixes", "lastTry", "agentRuns", "version", "files", "findings", "reason", "id", "role", "level", "text", "file",
+  "state", "task", "try", "action", "answer", "result", "summary", "reply", "finding", "outcome", "note", "ask",
+  "verdict", "recheck", "reasons", "failed"
+];
+const nameOf = key => FIELDS.includes(key) ? `the field "${key}"` : "an unknown field";
 
 // `fieldsFor` gets the value, because some fields belong only with certain answers.
 const shape = fieldsFor => (value, at) => {
