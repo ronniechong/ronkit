@@ -51,3 +51,6 @@ jobs:
 
             echo "OK: $name $plugin_version"
           done
+
+      - name: Run plugin script tests
+        run: node --test plugins/documents/scripts/pathfinder/*.test.mjs
