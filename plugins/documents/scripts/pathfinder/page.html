@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Pathfinder</title>
+<!-- Written by a script from the Markdown files beside it. Edit those, not this. -->
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --line: #e7e7e7; --line-2: #c2c2c2; --accent: #2370cd; --good: #0aac23;
+  --warn: #fbb315; --warn-wash: #fff6e0;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --line: #303030; --line-2: #474747; --accent: #6aabf1; --warn-wash: #2c230d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1480px; margin: 0 auto; padding: var(--s6); display: grid; gap: var(--s6); }
+main > * { min-width: 0; }
+p { white-space: pre-line; overflow-wrap: anywhere; }
+iframe { display: none; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; } ul, ol { list-style: none; }
+h1 { font-size: 22px; line-height: 1.25; font-weight: 650; }
+h2 { font-size: 16px; font-weight: 650; }
+a { color: var(--accent); } button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.muted { color: var(--ink-2); } .small { font-size: 12px; }
+.icon { width: 16px; height: 16px; flex: none; }
+header { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s6); justify-content: space-between; align-items: start; }
+.goal { max-width: 70ch; margin-top: var(--s1); }
+.next { background: var(--warn-wash); border: 1px solid var(--warn); border-radius: var(--radius); padding: var(--s4); }
+.next h2 { display: flex; align-items: center; gap: var(--s2); }
+.next li { margin-top: var(--s2); }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-align: left; }
+.progress { display: grid; gap: var(--s2); }
+.progress .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s4); }
+.track { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.track > div { height: 100%; background: var(--good); border-radius: 4px; }
+.tabs { display: flex; gap: var(--s1); margin-bottom: var(--s3); flex-wrap: wrap; }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: var(--s2) var(--s3); cursor: pointer; color: var(--ink-2); }
+.tabs button[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); font-weight: 600; }
+
+/* Map */
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.map { position: relative; display: flex; gap: 56px; padding: var(--s6); min-width: max-content; }
+.map svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.edges path { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
+.edges path.done { stroke: var(--good); }
+.edges path.fog { stroke-dasharray: 3 5; }
+.edges path.on { stroke: var(--accent); stroke-width: 2.5; }
+.layer { position: relative; display: flex; flex-direction: column; justify-content: center; gap: var(--s4); width: 196px; }
+.node { width: 100%; text-align: left; cursor: pointer; display: grid; gap: 6px; padding: var(--s3); background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius); }
+.node:hover { border-color: var(--ink-2); }
+.node .title { font-weight: 550; }
+.node .state { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: var(--ink-2); }
+.node.answered { border-color: var(--good); }
+.node.ready_you { border-color: var(--warn); background: var(--warn-wash); }
+.node.waiting { background: var(--page); }
+.node.waiting .title { color: var(--ink-2); }
+.lane { height: 6px; }
+.node.left_out { border-style: dotted; background: var(--page); }
+.node.left_out .title { color: var(--ink-2); }
+.node.fog { border-style: dashed; background: transparent; cursor: default; }
+.node.fog .title { color: var(--ink-2); font-weight: 400; }
+.node.dest { border: 2px solid var(--ink); cursor: default; }
+.node.working { position: relative; overflow: hidden; border-color: var(--accent); }
+.node.working::before { content: ""; position: absolute; inset: 0 auto auto 0; width: 40%; height: 2px; background: var(--accent); animation: sweep 1.8s ease-in-out infinite; }
+.spinner { width: 14px; height: 14px; margin: 1px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); flex: none; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } .node.working::before { width: 100%; } }
+.legend { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-top: var(--s3); }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.outside { margin-top: var(--s6); } .outside li { margin-top: var(--s2); }
+
+/* Lists and panel */
+.list { max-width: 820px; }
+.list > li, .steps li { padding: var(--s3) 0; border-top: 1px solid var(--line); }
+.steps li { display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s3); }
+.finding { padding: var(--s3); border: 1px solid var(--line); border-radius: 6px; background: var(--page); margin-top: var(--s2); }
+.finding .top { display: flex; justify-content: space-between; gap: var(--s2); font-size: 12px; margin-bottom: var(--s1); }
+.answer { border-left: 3px solid var(--good); padding-left: var(--s3); margin-top: var(--s4); }
+dialog { margin: 0 0 0 auto; width: min(560px, 100vw); max-width: none; height: 100dvh; max-height: none; border: 0; border-left: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: var(--s6); overflow-y: auto; }
+dialog::backdrop { background: rgb(0 0 0 / .35); }
+dialog h2 { font-size: 18px; line-height: 1.3; } dialog h3 { font-size: 14px; margin: var(--s6) 0 var(--s2); }
+.panel-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--s3); }
+.btn { background: var(--surface); border: 1px solid var(--line-2); border-radius: 6px; padding: 6px var(--s3); cursor: pointer; }
+@media (max-width: 600px) { main { padding: var(--s4); } }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<dialog id="panel" aria-labelledby="panel-title"></dialog>
+<script type="application/json" id="data">
+{{DATA}}
+</script>
+<script>
+const KIND = { discuss: "Discuss", research: "Research", prototype: "Try it out", errand: "Errand" };
+const SURE = { confirmed: ["check", "Confirmed"], likely: ["clock", "Likely"], unknown: ["alert", "Not known"] };
+const PATHS = {
+  check: ["var(--good)", "M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm3.3 5.2-4 4.2-2.6-2.5 1-1 1.6 1.4 3-3.1z"],
+  alert: ["var(--warn)", "M8 1 .8 14.2h14.4zM7.2 6h1.6v4H7.2zm0 5h1.6v1.6H7.2z"],
+  clock: ["var(--ink-2)", "M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm.8 3v3.6l2.6 1.6-.8 1.3-3.3-2V4z"]
+};
+const NS = "http://www.w3.org/2000/svg", REFRESH = 10000;
+const app = document.getElementById("app"), panel = document.getElementById("panel");
+let raw = document.getElementById("data").textContent, d, byId, view = "map", shown = null;
+
+function load(text) {
+  raw = text;
+  d = JSON.parse(text);
+  byId = new Map(d.questions.map(q => [q.id, q]));
+  document.title = `${d.project}: Pathfinder`;
+}
+
+// Text always goes in as text, never HTML: findings quote outside sources.
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (v !== null && v !== false) node.setAttribute(k, v);
+  }
+  node.append(...kids.flat(Infinity).filter(k => k !== null && k !== false && k !== undefined));
+  return node;
+}
+function svgEl(tag, props) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(props)) node.setAttribute(k, v);
+  return node;
+}
+// Every icon sits beside its label, so it is hidden from screen readers.
+function icon(name) {
+  if (name === "live") return el("span", { class: "spinner", "aria-hidden": "true" });
+  const svg = svgEl("svg", { viewBox: "0 0 16 16", class: "icon", "aria-hidden": "true" });
+  svg.append(svgEl("path", { fill: PATHS[name][0], "fill-rule": "evenodd", d: PATHS[name][1] }));
+  return svg;
+}
+// Times are shown as written, so they are read and printed in the same zone.
+const when = at => new Date(`${at.replace(" ", "T")}${at.length > 10 ? ":00" : "T00:00:00"}Z`).toLocaleString([],
+  { timeZone: "UTC", day: "numeric", month: "short", ...(at.length > 10 && { hour: "2-digit", minute: "2-digit" }) });
+const needsYou = q => q.state === "ready" && q.kind !== "research";
+function look(q) {
+  switch (q.state) {
+    case "answered": return ["answered", "check", "Answered"];
+    case "working": return ["working", "live", q.kind === "research" ? "Agent is researching" : "In progress"];
+    case "left-out": return ["left_out", "clock", "Left out on purpose"];
+    case "ready": return needsYou(q) ? ["ready_you", "alert", "Ready for you"] : ["ready", "clock", "Ready for an agent"];
+    default: return ["waiting", "clock", `Waits for ${q.waitsFor} ${q.waitsFor === 1 ? "answer" : "answers"}`];
+  }
+}
+const go = (q, place) => el("button", { class: "linkish", "data-key": `${place}:${q.id}`, onclick: () => openPanel(q.id) }, q.title);
+
+function findingBox(f) {
+  const [i, label] = SURE[f.sure];
+  return el("div", { class: "finding" }, el("div", { class: "top" },
+      f.url ? el("a", { href: f.url, rel: "noreferrer", target: "_blank" }, f.source) : el("span", { class: "muted" }, f.source),
+      el("span", { style: "display:inline-flex;gap:4px" }, icon(i), label)),
+    el("p", {}, f.text));
+}
+const notesLink = q => q.notes && el("p", { style: "margin-top:8px" }, "Full notes: ", el("a", { href: `research/${q.notes}` }, q.notes));
+const answerText = q => [q.answer && el("p", {}, q.answer), q.why && el("p", { class: "muted" }, `Why: ${q.why}`)];
+function talkItem(t, q) {
+  return el("li", {}, el("div", {}, q && el("div", {}, go(q, "talk")), el("strong", {}, t.who), el("p", {}, t.text)), el("time", { class: "small muted", datetime: t.at }, when(t.at)));
+}
+
+function fillPanel(q) {
+  const leads = d.questions.filter(x => x.after.includes(q.id)), [, i, label] = look(q);
+  panel.replaceChildren(el("div", {},
+    el("div", { class: "panel-top" }, el("span", { class: "muted" }, KIND[q.kind]), el("button", { class: "btn", "data-key": "close", onclick: () => panel.close() }, "Close")),
+    el("h2", { id: "panel-title" }, q.title),
+    el("p", { style: "display:flex;gap:6px;margin-top:8px" }, icon(i), label),
+    el("p", { style: "margin-top:12px" }, q.question),
+    (q.answer || q.why) && el("div", { class: "answer" }, el("strong", {}, q.state === "left-out" ? "Left out" : "Answer"), answerText(q)),
+    q.earlier.length > 0 && [el("h3", {}, "Earlier answers"), q.earlier.map(e => el("div", { class: "finding" },
+      el("div", { class: "top" }, el("span", { class: "muted" }, `Until ${when(e.on)}`)), el("p", {}, e.answer), el("p", { class: "muted" }, `Changed because: ${e.because}`)))],
+    q.options.length > 0 && [el("h3", {}, "Options considered"), el("ul", {}, q.options.map(o => el("li", { class: "finding" },
+      el("div", { class: "top" }, el("strong", {}, o.name), o.chosen && el("span", { style: "display:inline-flex;gap:4px" }, icon("check"), "Chosen")), el("p", {}, o.note))))],
+    (q.findings.length > 0 || q.notes) && [el("h3", {}, "Findings"), notesLink(q), q.findings.map(findingBox)],
+    el("h3", {}, "Conversation"),
+    q.talk.length ? el("ol", { class: "steps" }, q.talk.map(t => talkItem(t))) : el("p", { class: "muted" }, "Nothing yet."),
+    q.after.length > 0 && [el("h3", {}, "Builds on"), el("ul", {}, q.after.map(id => el("li", {}, go(byId.get(id), "on"))))],
+    leads.length > 0 && [el("h3", {}, "Leads to"), el("ul", {}, leads.map(x => el("li", {}, go(x, "to"))))]));
+}
+const saveAddress = () => history.replaceState(null, "", `#${view}${shown ? `/${shown}` : ""}`);
+function openPanel(id) {
+  shown = id;
+  saveAddress();
+  fillPanel(byId.get(id));
+  if (!panel.open) panel.showModal();
+  panel.scrollTop = 0;
+  panel.querySelector(".btn").focus();
+}
+panel.addEventListener("close", () => {
+  const id = shown;
+  shown = null;
+  saveAddress();
+  if (!app.contains(document.activeElement)) app.querySelector(`[data-key$=":${id}"]`)?.focus();
+});
+panel.addEventListener("click", e => { if (e.target === panel && e.clientX < panel.getBoundingClientRect().left) panel.close(); });
+
+// Works out columns and lines. A line that passes a column gets a lane there,
+// placed between the boxes, so it never runs behind one.
+function layout() {
+  const depths = new Map(), above = new Map();
+  const depthOf = id => {
+    if (!depths.has(id)) depths.set(id, 1 + Math.max(-1, ...byId.get(id).after.map(depthOf)));
+    return depths.get(id);
+  };
+  const earlier = id => {
+    if (!above.has(id)) above.set(id, new Set(byId.get(id).after.flatMap(x => [x, ...earlier(x)])));
+    return above.get(id);
+  };
+  // Skip a line when another question already carries the same link.
+  const direct = ids => ids.filter(id => !ids.some(other => other !== id && earlier(other).has(id)));
+
+  const columns = [], links = [];
+  const place = (id, at) => (columns[at] ??= []).push(id);
+  for (const q of d.questions) {
+    place(q.id, depthOf(q.id));
+    for (const id of direct(q.after)) links.push([id, q.id, byId.get(id).state === "answered" ? "done" : ""]);
+  }
+  d.fog.forEach((f, i) => {
+    const id = `fog:${i}`;
+    depths.set(id, 1 + Math.max(-1, ...f.after.map(depthOf)));
+    place(id, depths.get(id));
+    for (const x of direct(f.after)) links.push([x, id, "fog"]);
+  });
+  depths.set("end:", columns.length);
+  place("end:", columns.length);
+  const used = new Set(d.questions.flatMap(q => q.after));
+  for (const q of d.questions) if (!used.has(q.id)) links.push([q.id, "end:", q.state === "answered" ? "done" : ""]);
+
+  // Lines of one style from one box share a lane until they part.
+  const parts = new Map();
+  for (const [from, to, style] of links) {
+    let last = from;
+    for (let at = depths.get(from) + 1; at <= depths.get(to); at++) {
+      const here = at === depths.get(to) ? to : `lane:${style}:${from}:${at}`, key = `${last} ${here}`;
+      if (here !== to && !columns[at].includes(here)) place(here, at);
+      if (!parts.has(key)) parts.set(key, { from: last, to: here, style, ends: new Set() });
+      parts.get(key).ends.add(from).add(to);
+      last = here;
+    }
+  }
+  // Order each column by where its neighbours are, to cross fewer lines.
+  const near = new Map(), join = (a, b) => near.set(a, [...(near.get(a) ?? []), b]);
+  for (const { from, to } of parts.values()) { join(from, to); join(to, from); }
+  const rank = new Map(), number = c => c.forEach((id, i) => rank.set(id, (i + .5) / c.length));
+  columns.forEach(number);
+  for (let pass = 0; pass < 6; pass++) {
+    const order = columns.map((_, i) => i);
+    if (pass % 2) order.reverse();
+    for (const at of order) {
+      const side = new Set([columns[at - 1], columns[at + 1]][pass % 2] ?? []);
+      const score = new Map(columns[at].map(id => {
+        const n = (near.get(id) ?? []).filter(x => side.has(x));
+        return [id, n.length ? n.reduce((sum, x) => sum + rank.get(x), 0) / n.length : rank.get(id)];
+      }));
+      columns[at].sort((a, b) => score.get(a) - score.get(b));
+      number(columns[at]);
+    }
+  }
+  return { columns, parts: [...parts.values()] };
+}
+
+function drawMap() {
+  if (!d.questions.length) return el("p", { class: "muted" }, "No questions yet.");
+  const { columns, parts } = layout(), boxes = new Map();
+  const box = id => {
+    if (id.startsWith("lane:")) return el("div", { class: "lane" });
+    if (id === "end:") return el("div", { class: "node dest" }, el("span", { class: "small muted" }, "Destination"), el("span", { class: "title" }, d.destination.title));
+    if (id.startsWith("fog:")) {
+      const f = d.fog[id.slice(4)];
+      return el("div", { class: "node fog" }, el("span", { class: "small muted" }, "Not clear yet"), el("span", { class: "title" }, f.title), el("span", { class: "small muted" }, f.note));
+    }
+    const q = byId.get(id), [style, i, label] = look(q);
+    return el("button", { class: `node ${style}`, "data-key": `map:${id}`, onclick: () => openPanel(id) },
+      el("span", { class: "small muted" }, KIND[q.kind]), el("span", { class: "title" }, q.title), el("span", { class: "state" }, icon(i), label));
+  };
+  const svg = svgEl("svg", { class: "edges", "aria-hidden": "true" });
+  const map = el("div", { class: "map" }, svg, columns.map(c => el("div", { class: "layer" }, c.map(id => {
+    boxes.set(id, box(id));
+    return boxes.get(id);
+  }))));
+  let lit = null;
+  const light = () => svg.childNodes.forEach((p, i) => p.classList.toggle("on", parts[i].ends.has(lit)));
+  const draw = () => {
+    const o = map.getBoundingClientRect();
+    svg.replaceChildren(...parts.map(({ from, to, style }) => {
+      const a = boxes.get(from).getBoundingClientRect(), b = boxes.get(to).getBoundingClientRect();
+      const x1 = a.right - o.left, y1 = a.top + a.height / 2 - o.top, x2 = b.left - o.left, y2 = b.top + b.height / 2 - o.top, mid = (x1 + x2) / 2;
+      return svgEl("path", { class: style, d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}${to.startsWith("lane:") ? `H${b.right - o.left}` : ""}` });
+    }));
+    light();
+  };
+  for (const [id, node] of boxes) {
+    if (id.startsWith("lane:")) continue;
+    for (const e of ["mouseenter", "focus"]) node.addEventListener(e, () => { lit = id; light(); });
+    for (const e of ["mouseleave", "blur"]) node.addEventListener(e, () => { lit = null; light(); });
+  }
+  new ResizeObserver(draw).observe(map);
+  return el("div", {}, el("div", { class: "scroll" }, map),
+    el("div", { class: "legend small muted" }, el("span", {}, icon("check"), "Answered"), el("span", {}, icon("alert"), "Ready for you"), el("span", {}, icon("live"), "In progress"), el("span", {}, icon("clock"), "Waiting"), el("span", {}, "Dashed box: not clear enough to ask yet")),
+    d.outside.length > 0 && el("section", { class: "outside" }, el("h2", {}, "Left out on purpose"), el("ul", {}, d.outside.map(o => el("li", {}, el("strong", {}, `${o.title}: `), o.why)))));
+}
+
+const orNone = (items, tag, props) => items.length ? el(tag, props, items) : el("p", { class: "muted" }, "Nothing yet.");
+const VIEWS = {
+  map: ["Map", drawMap],
+  findings: ["Findings", () => orNone(d.questions.filter(q => q.findings.length || q.notes).map(q => el("li", {}, go(q, "find"), notesLink(q), q.findings.map(findingBox))), "ul", { class: "list" })],
+  talk: ["Conversation", () => orNone(d.questions.flatMap(q => q.talk.map(t => [t, q])).reverse().sort((a, b) => a[0].at < b[0].at ? 1 : a[0].at > b[0].at ? -1 : 0).map(([t, q]) => talkItem(t, q)), "ol", { class: "steps list" })],
+  decisions: ["Decisions", () => orNone(d.questions.filter(q => q.state === "answered").map(q => el("li", {}, go(q, "done"), answerText(q))), "ul", { class: "list" })]
+};
+function render() {
+  const mine = d.questions.filter(needsYou), count = s => d.questions.filter(q => q.state === s).length;
+  const done = count("answered"), total = d.questions.length - count("left-out");
+  const key = app.contains(document.activeElement) ? document.activeElement.dataset.key : null, left = app.querySelector(".scroll")?.scrollLeft;
+  app.replaceChildren(...[
+    el("header", {}, el("div", {}, el("h1", {}, `${d.project}: Pathfinder`), el("p", { class: "goal" }, el("strong", {}, "Destination: "), d.destination.text || d.destination.title)), d.updatedAt && el("p", { class: "small muted" }, `Updated ${when(d.updatedAt)}`)),
+    d.finished && el("section", { class: "answer", style: "margin-top:0" }, el("h2", {}, "The plan is ready"), el("p", {}, "Every question is settled and nothing is left unclear.")),
+    mine.length > 0 && el("section", { class: "next" }, el("h2", {}, icon("alert"), mine.length === 1 ? "1 question is ready for you" : `${mine.length} questions are ready for you`), el("ul", {}, mine.map(q => el("li", {}, go(q, "next"), el("p", {}, q.question))))),
+    el("section", { class: "progress" }, el("div", { class: "row" }, el("h2", {}, "Progress"), el("span", { class: "muted" }, `${done} of ${total} questions answered, ${count("working")} in progress, ${d.fog.length} not clear yet`)),
+      el("div", { class: "track", role: "progressbar", "aria-label": "Questions answered", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done) }, el("div", { style: `width:${100 * done / Math.max(1, total)}%` }))),
+    el("section", {}, el("div", { class: "tabs", role: "group", "aria-label": "Show" }, Object.entries(VIEWS).map(([id, [label]]) => el("button", { "data-key": `view:${id}`, "aria-pressed": String(view === id), onclick: () => { view = id; saveAddress(); render(); } }, label))), VIEWS[view][1]())
+  ].filter(Boolean));
+  if (left) app.querySelector(".scroll")?.scrollTo(left, 0);
+  if (key) app.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+}
+
+function start() {
+  load(raw);
+  const [v, id] = location.hash.slice(1).split("/");
+  if (Object.hasOwn(VIEWS, v)) view = v;
+  render();
+  // Open a wide map where the work is, not at its oldest answers.
+  const first = app.querySelector(".node.ready_you") ?? app.querySelector(".node.working, .node.ready"), scroll = app.querySelector(".scroll");
+  if (first && scroll) scroll.scrollLeft = first.getBoundingClientRect().left - scroll.getBoundingClientRect().left - scroll.clientWidth / 2 + first.offsetWidth / 2;
+  if (byId.has(id)) openPanel(id);
+
+  // Look for a newer copy of this file. A page opened by double-click cannot
+  // fetch, so a hidden copy loads and hands over its data.
+  let probe = null;
+  setInterval(() => {
+    if (document.hidden) return;
+    probe?.remove();
+    probe = el("iframe", { src: `${location.href.split(/[?#]/)[0]}?probe`, "aria-hidden": "true", tabindex: "-1" });
+    document.body.append(probe);
+  }, REFRESH);
+  addEventListener("message", e => {
+    if (!probe || e.source !== probe.contentWindow || typeof e.data !== "string") return;
+    probe.remove();
+    probe = null;
+    if (e.data === raw) return;
+    load(e.data);
+    render();
+    if (!panel.open) return;
+    if (!byId.has(shown)) return panel.close();
+    const top = panel.scrollTop, key = document.activeElement?.dataset.key;
+    fillPanel(byId.get(shown));
+    panel.scrollTop = top;
+    (panel.querySelector(`[data-key="${key}"]`) ?? panel.querySelector(".btn")).focus({ preventScroll: true });
+  });
+}
+if (location.search === "?probe" && parent !== window) parent.postMessage(raw, "*");
+else start();
+</script>
+</body>
+</html>

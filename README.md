@@ -16,7 +16,7 @@ Plugins here are organized by **category**, not one-plugin-per-skill: each plugi
 | Plugin | Version | Description | Install |
 |---|---|---|---|
 | `test` | 0.1.1 | Skills for testing and validating the ronkit marketplace itself | `/plugin install test@ronkit` |
-| `documents` | 0.12.0 | Skills for managing project documentation | `/plugin install documents@ronkit` |
+| `documents` | 0.13.0 | Skills for managing project documentation | `/plugin install documents@ronkit` |
 | `security` | 0.2.0 | Skills for information-risk security review | `/plugin install security@ronkit` |
 | `development` | 0.1.0 | Skills for setting up development tooling and repo infrastructure | `/plugin install development@ronkit` |
 

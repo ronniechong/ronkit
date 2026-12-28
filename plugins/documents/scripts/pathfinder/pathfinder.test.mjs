@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { pageData } from "./build.mjs";
 import { check, next } from "./plan.mjs";
 import { readPlanning } from "./read.mjs";
 
@@ -196,4 +197,44 @@ test("the command line uses its exit codes", t => {
 test("control characters in titles do not reach the terminal", t => {
   const out = cli("next", folder(t, { ...GOOD, [S]: q({ title: "Bad \u001b[31mred", after: "who-first" }) })).stdout;
   assert.ok(!out.includes("\u001b") && out.includes("red"));
+});
+
+const pageOf = dir => readFileSync(join(dir, "pathfinder.html"), "utf8");
+const dataIn = page => JSON.parse(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(page)[1]);
+
+test("deleting the page and building again gives the same file", t => {
+  const dir = folder(t, GOOD);
+  assert.equal(cli("build", dir).status, 0);
+  const first = pageOf(dir);
+  rmSync(join(dir, "pathfinder.html"));
+  cli("build", dir);
+  assert.equal(pageOf(dir), first);
+});
+
+test("building with no changes leaves the file alone", t => {
+  const dir = folder(t, GOOD);
+  cli("build", dir);
+  const before = statSync(join(dir, "pathfinder.html")).mtimeMs;
+  assert.match(cli("build", dir).stdout, /already up to date/);
+  assert.equal(statSync(join(dir, "pathfinder.html")).mtimeMs, before);
+});
+
+test("files with mistakes do not build a page", t => {
+  const dir = folder(t, { ...GOOD, [S]: q({ after: "nope" }) });
+  assert.equal(cli("build", dir).status, 1);
+  assert.ok(!existsSync(join(dir, "pathfinder.html")));
+});
+
+test("text cannot break out of the data block", t => {
+  const text = "</script><script>alert(1)</script> $& $' {{DATA}}";
+  const dir = folder(t, { ...GOOD, [S]: q({ title: text, after: "who-first" }) });
+  cli("build", dir);
+  assert.equal(pageOf(dir).match(/<\/script>/g).length, 2);
+  assert.equal(dataIn(pageOf(dir)).questions.find(x => x.id === "storage").title, text);
+});
+
+test("the page date is the latest entry", t => {
+  const talk = "## Conversation\n- 2026-01-10 09:05 **You:** Hi\n- 2026-01-09 09:05 **You:** Hi\n";
+  assert.equal(pageData(read(t, { [S]: q({ body: talk }) })).updatedAt, "2026-01-10 09:05");
+  assert.equal(pageData(read(t)).updatedAt, null);
 });
