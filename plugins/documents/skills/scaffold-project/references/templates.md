@@ -147,23 +147,40 @@ say so explicitly: "Not applicable — no new surface/secrets/auth/input in
 this milestone." Never leave this section silently blank.]
 
 ## Tasks
-- [ ] …    [markers: [ ] todo, [x] done, [~] in progress, [!] blocked;
-  a claimed task tags its lane: `[~](lane: api)` — one lane per task,
-  never touch another lane's marker]
+[Markers: [ ] todo, [x] done, [~] in progress, [!] blocked; a claimed task
+tags its lane: `[~](lane: api)` — one lane per task, never touch another
+lane's marker. Each task is one outcome an agent can finish in one session:
+about 5 files, 300 changed lines excluding tests, at most 5 checks. Split
+anything larger. Milestones that are far off may list titles only.]
+
+- [ ] **T1: [Outcome in one sentence, no "and"]**
+  - **Size:** S | M   **Type:** feature | bug | chore | docs | test | research
+  - **Depends on:** none | T0 (reason, or "same file: path")
+  - **May touch:** [files/dirs]
+  - **Follow:** [existing code whose style to copy, or "none yet"]
+  - **Done when:** [up to 5 checks, separated by semicolons]
+  - **Prove it:** [command to run, or exactly what to look at]
+  - **Not included:** [nearby work this task must leave alone]
+
+**Waves:** 1: T1 · 2: …   [wave 1 has no dependencies; each later wave is
+what the previous ones unblock. No two tasks in a wave may touch the same
+file.]
 
 ## Execution plan (fill when tasks may run in parallel — omit for solo work)
 - **Model:** solo | parallel (N lanes)
-- **Task ownership:** every parallel task claims a lane and a declared file
-  scope — the files/dirs it may touch. If two tasks' scopes overlap,
-  sequence them; don't rely on merges to sort it out.
-  | Task | Lane | May touch | Depends on |
-  |---|---|---|---|
-  | … | … | … | … |
-- **Contract tasks first:** shared types, interfaces, API shapes, and file
-  layout land solo BEFORE the parallel split — workers build against
+- **Task ownership:** every parallel task claims a lane and stays inside its
+  "May touch" list. If two tasks in the same wave overlap, move the shared
+  edit into a contract task or make one depend on the other; don't rely on
+  merges to sort it out.
+  | Task | Lane |
+  |---|---|
+  | … | … |
+- **Contract tasks first:** shared types, interfaces, API shapes, file
+  layout, hub-file entries (routes, navigation), and new dependencies land
+  solo BEFORE the parallel split — workers build against
   settled contracts, not each other's guesses.
 - **Integration:** one branch/worktree per task (`task/<nn>-<slug>`), one
-  PR per task, merged in the order above; full verification gate after
+  PR per task, merged in wave order; full verification gate after
   each merge and again before sign-off. The orchestrator integrates;
   workers never rebase against a moving main.
 
@@ -213,6 +230,13 @@ Your ONLY job is to find problems with this spec. Do not implement. Check:
    does any pair of tasks claim overlapping file scope? Are shared
    interfaces/types/API shapes sequenced to land first, solo? Is the
    integration order named, with one branch and one merge gate per task?
+9. Task shape — for every fully written task: one outcome, small enough for
+   one session, no open choices, provable by its "Prove it" line, and leaves
+   the product working once merged? Name each task that fails and propose the
+   split, merge, or missing decision.
+10. Dependencies — does every "Depends on" have a real reason, are there any
+    loops, do the waves match, and does any wave have two tasks touching the
+    same file? Challenge chains an agreed contract would shorten.
 Rank findings by severity. Zero findings across all categories is
 suspicious; look harder. Finish by rewriting the milestone's "Risks raised
 at critique gate" section.
@@ -274,7 +298,7 @@ with ONLY what its task needs — the relevant spec excerpt, the settled
 decisions, and its declared file scope — never the whole planning history.
 Workers claim their task by marking it `[~]` with their lane tag and writing
 only their own STATE.md lane. Integrate: as branches return, merge in the
-execution plan's order, running the full verification gate after each merge
+wave order, running the full verification gate after each merge
 and resolving conflicts yourself — never ask a worker to rebase against a
 moving main. Update task markers and JOURNAL as each lane lands. Workers do
 not touch tasks outside their claim, do not edit another lane's state, and

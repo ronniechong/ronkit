@@ -122,14 +122,58 @@ reviewed a plain-language **milestone summary** (what shipped, decisions
 made, deviations, where to look) and actually said so. Claude checks its own
 boxes; only the user checks the last one.
 
+**Shape every task so one agent can finish it in one session.** Write each
+in the task format from the milestone template (scaffold-project's
+`references/templates.md` §4; if the project's own `milestones/` template
+predates that format, use the fields listed here). A task is ready when:
+
+1. **One outcome** — its title is one sentence with no "and".
+2. **Small** — about 5 files and 300 changed lines excluding tests, and at
+   most 5 "Done when" checks. These are estimates to prompt a split, not
+   targets to fill.
+3. **Nothing left to decide** — open choices are settled now or asked now.
+4. **Stands alone** — names the files it may touch, the existing code whose
+   style to follow, and what is out of scope.
+5. **Provable** — by a command or a specific observable check.
+6. **Leaves the product working** once merged, even if the feature is
+   incomplete.
+
+Fields: title, size (S/M), type, depends on (with the reason), may touch,
+follow, done when, prove it, not included.
+
+| If a task is | Then |
+|---|---|
+| Too big | Split by what the user can do, not by technical layer |
+| A wide mechanical change that can't be split that way | Add the new form beside the old, move callers over in batches, remove the old form last |
+| Too uncertain | Make it a `research` task whose result is a written answer in the private docs' `artifacts/`; plan what follows once it lands |
+| Too small to be worth its own review | Merge it with a related task |
+
+Only detail tasks for the next milestone or two. Later milestones keep a goal
+and rough task titles until they are close, because earlier results change
+them.
+
+Before calling a milestone drafted, show the user the task list grouped into
+**waves**: wave 1 is every task with no dependencies, wave 2 is what those
+unblock, and so on. Challenge long chains. If a task only needs an agreed
+shape from another, settle the shape in a contract task and drop the
+dependency. This is worth doing even for solo work: when one task gets stuck,
+the others can still move.
+
+Then compare the "May touch" lists inside each wave. The usual clash is a
+**hub file** that every feature edits: routes, navigation, `package.json`,
+an index of exports. Have an early contract task add the entries or
+placeholders the later tasks need, so they can leave the hub file alone. If
+that isn't practical, make one task depend on the other with the reason
+"same file: <path>" and redraw the waves.
+
 When a milestone's tasks could run concurrently, record an **execution
 plan** in the spec: which tasks are parallel-safe (disjoint file scope —
 state the files/dirs each task may touch, don't imply it), which are
 serial, and which are **contract tasks** — shared types, interfaces, API
-shapes, file layout — that must land first, solo, before the parallel
-split. Name the integration order and the merge gate (one branch/worktree
-per task, one PR each, full verification gate per merge). Parallelism only
-earns its keep when file scopes are disjoint — if two candidate tasks
+shapes, file layout, hub-file entries, new dependencies — that must land
+first, solo, before the parallel split. Name the integration order and the
+merge gate (one branch/worktree per task, one PR each, full verification
+gate per merge). Parallelism only earns its keep when file scopes are disjoint — if two candidate tasks
 touch the same files, sequence them rather than hoping merges sort it out.
 Default to solo for small milestones; orchestrating two half-day tasks
 costs more than it saves. Sign-off and integration stay single-threaded
