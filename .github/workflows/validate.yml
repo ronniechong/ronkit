@@ -2,7 +2,7 @@ name: Validate marketplace
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, factory]
   push:
     branches: [main]
 
@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code
@@ -58,10 +58,10 @@ jobs:
           done
 
       - name: Run plugin script tests
-        run: node --test plugins/documents/scripts/pathfinder/*.test.mjs
+        run: node --test plugins/documents/scripts/pathfinder/*.test.mjs plugins/factory/scripts/*.test.mjs
 
       - name: Check the ronkit version changes when a plugin does
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -80,7 +80,7 @@ jobs:
 
   release:
     needs: validate
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
