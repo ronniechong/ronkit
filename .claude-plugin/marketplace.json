@@ -34,6 +34,13 @@
       "description": "Skills for setting up development tooling and repo infrastructure",
       "version": "0.1.0",
       "keywords": ["development", "github-actions", "ci", "setup", "doc-lapse"]
+    },
+    {
+      "name": "factory",
+      "source": "./plugins/factory",
+      "description": "Turns a planned milestone into GitHub issues that agents build, review and merge",
+      "version": "0.1.0",
+      "keywords": ["automation", "agents", "github-issues", "code-review", "milestones"]
     }
   ]
 }

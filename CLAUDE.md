@@ -37,6 +37,8 @@ Current categories:
 - `test` — skills for testing/validating the marketplace itself (e.g. `hello`)
 - `documents` — skills for project documentation workflows (e.g. `resume-later`)
 - `security` — skills for information-risk security review (e.g. `audit-pii`)
+- `development` — skills for setting up development tooling (e.g. `setup-doclapse`)
+- `factory` — turns a planned milestone into issues that agents build, review and merge. Separate from `development` because its hooks must only affect people who install it
 
 When adding a new skill, put it in the category it fits (adding a `skills/<name>/` subdirectory to the existing plugin) rather than creating a new single-skill plugin. Only create a new category plugin when the skill doesn't fit any existing one.
 
@@ -46,7 +48,7 @@ When adding a new skill, put it in the category it fits (adding a `skills/<name>
 - Plugin names: lowercase kebab-case, one per **category** (see above) — not one per skill. Semantic versioning in both plugin.json and the marketplace entry — **update both together** on every release.
 - `metadata.pluginRoot` is `./plugins`; plugin `source` values are relative paths under it.
 - Plugins are copied to a cache on install. **Never reference files outside a plugin's own directory** (no `../shared`). Duplicate or symlink instead.
-- All JSON must validate. Run `claude plugin validate . --strict` (and per-plugin) before any commit that touches marketplace.json or a plugin.json — CI (`.github/workflows/validate.yml`) re-runs this and the version-consistency check on every PR/push to `main`, but don't rely on CI to catch it first.
+- All JSON must validate. Run `claude plugin validate . --strict` (and per-plugin) before any commit that touches marketplace.json or a plugin.json — CI (`.github/workflows/validate.yml`) re-runs this and the version-consistency check on every PR into `main` or `factory` and every push to `main`, but don't rely on CI to catch it first.
 - Skills load from a plugin's `skills/` directory. Each skill's SKILL.md frontmatter `description` is the trigger mechanism — write it as a routing rule: what the skill does, when to use it, concrete trigger phrases. Vague descriptions are bugs.
 - README plugin table must stay in sync with marketplace.json entries.
 
@@ -66,9 +68,11 @@ Semver rules:
 
 Before finishing any task that touched a plugin, verify: `git diff` shows both version fields changed and they match. A plugin change without a version bump is an incomplete task. Changes that touch only the repo root (README, CI, this file) do not require any bump. CI enforces the plugin.json/marketplace.json match on every PR and fails the build on mismatch — treat that as a backstop, not the first line of defense.
 
+**Exception: work on the `factory` branch.** Pull requests into `factory` do not raise any version. Raise the plugin versions and `metadata.version` once, in the final pull request from `factory` into `main`. The two version fields of each plugin must still match.
+
 ## Releases
 
-When a push to `main` carries a `metadata.version` with no release yet, CI validates it, then creates the tag `v<version>` and a GitHub release titled `ronkit <version>`, with notes generated from the merged pull requests. Never create tags or releases by hand. CI fails a pull request that changes `plugins/` without changing `metadata.version`.
+When a push to `main` carries a `metadata.version` with no release yet, CI validates it, then creates the tag `v<version>` and a GitHub release titled `ronkit <version>`, with notes generated from the merged pull requests. Never create tags or releases by hand. CI fails a pull request into `main` that changes `plugins/` without changing `metadata.version`.
 
 ## README requirements
 
