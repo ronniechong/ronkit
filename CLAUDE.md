@@ -57,12 +57,18 @@ Any change to a plugin's contents (skills, commands, agents, hooks, scripts, or 
 1. `plugins/<name>/.claude-plugin/plugin.json` → `version`
 2. `.claude-plugin/marketplace.json` → the matching plugin entry's `version`
 
+Bump `metadata.version` in `marketplace.json` too, once per pull request. That is the version of ronkit as a whole: use the largest bump among the plugins changed. See "Releases" below.
+
 Semver rules:
 - **patch** (0.1.0 → 0.1.1): fixes, wording tweaks, doc updates inside the plugin
 - **minor** (0.1.0 → 0.2.0): new skill/command/agent/hook, new capability, non-breaking behavior change
 - **major** (0.2.0 → 1.0.0): breaking change — renamed/removed component, changed command interface, changed skill trigger contract
 
-Before finishing any task that touched a plugin, verify: `git diff` shows both version fields changed and they match. A plugin change without a version bump is an incomplete task. Changes that touch only the repo root (README, CI, this file) do not require plugin bumps; a marketplace-level change may bump `metadata.version` instead. CI enforces the plugin.json/marketplace.json match on every PR and fails the build on mismatch — treat that as a backstop, not the first line of defense.
+Before finishing any task that touched a plugin, verify: `git diff` shows both version fields changed and they match. A plugin change without a version bump is an incomplete task. Changes that touch only the repo root (README, CI, this file) do not require any bump. CI enforces the plugin.json/marketplace.json match on every PR and fails the build on mismatch — treat that as a backstop, not the first line of defense.
+
+## Releases
+
+When a push to `main` carries a `metadata.version` with no release yet, CI validates it, then creates the tag `v<version>` and a GitHub release titled `ronkit <version>`, with notes generated from the merged pull requests. Never create tags or releases by hand. CI fails a pull request that changes `plugins/` without changing `metadata.version`.
 
 ## README requirements
 
