@@ -3,7 +3,7 @@
   "owner": { "name": "Ronnie" },
   "metadata": {
     "description": "Ronnie's Claude Code plugins — skills, commands, agents, and hooks",
-    "version": "0.5.1",
+    "version": "0.6.0",
     "pluginRoot": "./plugins"
   },
   "plugins": [
