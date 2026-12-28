@@ -211,6 +211,12 @@ const finishReview = (run, number) => {
     : moveUnlessTripped(run, { ...event, name: "review_failed" });
 };
 
+// The breaker must not count a finding as closed when full Security says in the same round that it is open.
+const correctQuickPass = (history, said) => {
+  const round = history.slice(history.findLastIndex(e => e.kind !== "review") + 1);
+  for (const known of round.flatMap(e => e.recheck)) known.outcome = said.find(r => r.finding === known.finding)?.outcome ?? known.outcome;
+};
+
 const reviewerDone = (run, { action: { task, role } }, answer, findings) => {
   const record = run.records[task], before = taskOf(run, task).findings;
   // What full Security said about a quick pass finding stands, whichever of the two answers last.
@@ -218,6 +224,7 @@ const reviewerDone = (run, { action: { task, role } }, answer, findings) => {
   const said = new Map((security?.recheck ?? []).map(r => [r.finding, r.outcome]));
   const settled = findings.map(f => said.has(f.id) ? { ...f, state: said.get(f.id) } : f);
   update(run, task, { findings: settled });
+  if (role === "security") correctQuickPass(record.history, answer.recheck);
   remember(run, task, reviewEntry(settled, before, answer.recheck));
   const isOver = !record.current.some(isUnfinished) && !missingRoles(run, taskOf(run, task)).length;
   return isOver ? finishReview(run, task) : {};

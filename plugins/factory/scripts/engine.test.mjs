@@ -463,6 +463,24 @@ test("the same open finding after two fixes trips the breaker, from a reviewer o
   assert.deepEqual(gate.record().trips.map(t => t.findings), [[1]]);
 });
 
+test("a finding full security keeps open counts, whichever of the two answers last", () => {
+  for (const order of [["security_quick", "security"], ["security", "security_quick"]]) {
+    const g = play([task(1, { risk: "high" })], { review: { maxRounds: 9 } });
+    g.toReview();
+    g.review("code");
+    g.review("security_quick", { findings: ["A name"] });
+    g.review("security");
+    for (let i = 0; i < 2; i++) {
+      at(g, "Building", "fix", { lastTry: false });
+      g.toReview({ reply: fixed(1) });
+      g.review("code");
+      for (const role of order) g.review(role, role === "security" ? { verdict: "fail", recheck: { 1: "open" } } : { recheck: { 1: "fixed" } });
+    }
+    at(g, "Building", "fix", { lastTry: true, round: 4 });
+    assert.deepEqual(g.record().trips.map(t => t.findings), [[1]]);
+  }
+});
+
 test("a finding that was closed in between is not the same problem", () => {
   const g = play([task(1)], { review: { maxRounds: 9 } });
   g.toReview();

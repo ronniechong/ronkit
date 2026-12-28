@@ -14,10 +14,14 @@ const declinedAll = ({ reply }) => reply.length > 0 && reply.every(r => r.outcom
 // How many fixes in a row left a problem as it was. `look` gives what an entry says about the problem:
 // a name for it, null when it is gone, or undefined when the entry says nothing.
 // Several fixes before the next look count once, because nobody judged them one by one.
-const uselessFixes = (entries, look, counts = () => true) => {
-  let seen = null, fixed = false, useless = 0;
+// `knownBy` gives the problem a fix was already about, for one that is older than these entries.
+const uselessFixes = (entries, look, counts = () => true, knownBy = () => null) => {
+  let seen, fixed = false, useless = 0;
   for (const entry of entries) {
-    if (entry.kind === "fix") fixed ||= counts(entry);
+    if (entry.kind === "fix") {
+      fixed ||= counts(entry);
+      if (seen === undefined) seen = knownBy(entry);
+    }
     const now = look(entry);
     if (now === undefined) continue;
     useless = now === null || now !== seen ? 0 : useless + (fixed ? 1 : 0);
@@ -32,6 +36,8 @@ const stateOf = id => entry => {
   return found && (found.outcome === "open" ? "open" : null);
 };
 
+const wasOpen = id => fix => fix.reply.some(r => r.finding === id) ? "open" : null;
+
 // Gives the rule that tripped and what is still failing, or null. The limit rule then applies at once.
 export function noProgress(task, history) {
   // The last try is a fresh start on a stronger model, so earlier failures do not count against it.
@@ -44,7 +50,7 @@ export function noProgress(task, history) {
 
   const findings = task.findings
     .filter(f => f.level === "must_fix" && f.state === "open")
-    .filter(f => uselessFixes(entries, stateOf(f.id), fix => !declinedAll(fix)) >= MOST_FIXES)
+    .filter(f => uselessFixes(entries, stateOf(f.id), fix => !declinedAll(fix), wasOpen(f.id)) >= MOST_FIXES)
     .map(f => f.id);
   return findings.length ? { rule: "same_findings_open", findings } : null;
 }

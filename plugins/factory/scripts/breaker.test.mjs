@@ -78,6 +78,19 @@ test("an open must_fix still open after two fixes trips the findings rule", () =
   assert.equal(rule([seen, fix(), seen, fix(), seen, fix(), seen], [must(1)]), "same_findings_open");
 });
 
+test("a finding from an earlier attempt counts from the first fix that answers it", () => {
+  const replied = (...ids) => fix(true, ids.map(finding => ({ finding, outcome: "fixed" })));
+  assert.equal(rule([replied(1), seen, replied(1), seen], [must(1)]), "same_findings_open");
+  assert.equal(rule([replied(1), seen], [must(1)]), null);
+  assert.equal(rule([replied(2), seen, replied(1), seen], [must(1)]), null);
+  assert.equal(rule([fix(true, [{ finding: 1, ...declined }]), seen, replied(1), seen], [must(1)]), null);
+});
+
+test("an answer to a closed finding does not make it open", () => {
+  const closed = review({ finding: 1, outcome: "fixed" }), replied = fix(true, [{ finding: 1, outcome: "fixed" }]);
+  assert.equal(rule([seen, fix(), closed, replied, seen, replied, seen], [must(1)]), null);
+});
+
 test("suggestions and closed findings never trip", () => {
   const history = [seen, fix(), seen, fix(), seen];
   assert.equal(rule(history, [{ ...must(1), level: "suggestion" }]), null);
