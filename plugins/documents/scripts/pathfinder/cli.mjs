@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Usage: node cli.mjs <check|next> [planning folder] [--json]
+// Usage: node cli.mjs <build|check|next> [planning folder] [--json]
 // Exit codes: 0 fine, 1 the files have mistakes, 2 used wrongly.
 import { existsSync, statSync } from "node:fs";
+import { build } from "./build.mjs";
 import { readPlanning } from "./read.mjs";
 import { check, next } from "./plan.mjs";
 
@@ -14,8 +15,8 @@ function stop(message) {
   console.error(message);
   process.exit(2);
 }
-if (!["check", "next"].includes(command) || extra.length || dir.startsWith("-"))
-  stop("Usage: node cli.mjs <check|next> [planning folder] [--json]");
+if (!["build", "check", "next"].includes(command) || extra.length || dir.startsWith("-"))
+  stop("Usage: node cli.mjs <build|check|next> [planning folder] [--json]");
 if (!existsSync(dir) || !statSync(dir).isDirectory()) stop(`No planning folder at "${dir}"`);
 
 const planning = readPlanning(dir), { problems, warnings } = check(planning);
@@ -28,6 +29,13 @@ if (command === "check" || problems.length) {
     say(problems.length ? `${problems.length} to fix, ${warnings.length} to look at` : `No mistakes in ${planning.questions.length} questions, ${warnings.length} to look at`);
   }
   process.exitCode = problems.length ? 1 : 0;
+} else if (command === "build") {
+  const changed = build(dir, planning);
+  if (json) console.log(JSON.stringify({ changed, warnings }, null, 2));
+  else {
+    warnings.forEach(w => say(`LOOK AT  ${w.file}: ${w.message}`));
+    say(changed ? "Page updated: pathfinder.html" : "Page already up to date");
+  }
 } else {
   const n = next(planning);
   if (json) console.log(JSON.stringify(n, null, 2));

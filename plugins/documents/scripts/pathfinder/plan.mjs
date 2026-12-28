@@ -1,6 +1,6 @@
 // What the map means: which questions are ready, what is wrong, what is next.
 
-const settled = q => q.status === "answered" || q.status === "left-out";
+export const settled = q => q.status === "answered" || q.status === "left-out";
 
 // "ready" and "waiting" are worked out here and never stored in a file.
 export function stateOf(q, byId) {
