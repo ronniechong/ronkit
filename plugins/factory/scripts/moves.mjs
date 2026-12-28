@@ -5,6 +5,8 @@ import { AGENT_REASONS } from "./shapes.mjs";
 const STUCK = "Agents are stuck";
 const IN_PROGRESS = ["Building", "Review"];
 const FINISHES_WHEN_STOPPED = ["merge", "verify"];
+const NO_PROGRESS = ["nothing_changed", "same_checks_fail", "same_findings_open"];
+const NO_AGENTS_LEFT = "out_of_agents";
 const FRESH_COUNTS = { round: 1, checkFixes: 0, lastTry: false, agentRuns: 0 };
 
 const isText = value => typeof value === "string" && value.trim() !== "";
@@ -80,6 +82,16 @@ const askProblems = (task, { by, reason, ask }) => [
   ...(isText(ask) ? [] : ["ask must say what the owner should do"])
 ];
 
+const isReasons = reasons => Array.isArray(reasons) && reasons.length > 0 && reasons.every(isText);
+const REASONS_PROBLEM = "reasons must be a list of texts, not empty";
+
+// Only the Gatekeeper gives reasons, so they belong only to a trip at the gate.
+const breakerProblems = (task, { rule, reasons }) => [
+  ...(rule === NO_AGENTS_LEFT || NO_PROGRESS.includes(rule) ? [] : [`rule must be one of: ${[...NO_PROGRESS, NO_AGENTS_LEFT].join(", ")}`]),
+  ...(reasons === undefined || isReasons(reasons) ? [] : [REASONS_PROBLEM]),
+  ...(reasons === undefined || task.step === "gate" ? [] : ["reasons are accepted only at the gate"])
+];
+
 const mergesItself = ({ merge, commands }) => merge.auto === true && isText(commands.test);
 const needs = (ok, problem) => ok ? [] : [problem];
 
@@ -105,7 +117,7 @@ const MOVES = {
   },
   gate_not_yet: {
     from: ["gate"], by: ["gatekeeper"],
-    problems: (task, { reasons }) => needs(Array.isArray(reasons) && reasons.length && reasons.every(isText), "reasons must be a list of texts, not empty"),
+    problems: (task, { reasons }) => needs(isReasons(reasons), REASONS_PROBLEM),
     to: (task, { reasons }, { settings }) => failedRound(addReasons(task, reasons), settings)
   },
   merge_blocked: { from: ["merge"], by: ["script"], to: toFix },
@@ -127,6 +139,13 @@ const MOVES = {
     from: ["build", "fix", "review", "gate"], by: ["program"],
     problems: (task, { restarted }) => needs(typeof restarted === "boolean", "restarted must be true or false"),
     to: (task, { restarted }) => restarted ? needsYou(task, STUCK) : task
+  },
+  breaker_tripped: {
+    from: ["Building", "review", "gate"], by: ["program"], problems: breakerProblems,
+    to: (task, { rule, reasons = [] }, { settings }) => {
+      const kept = addReasons(task, reasons);
+      return rule === NO_AGENTS_LEFT ? needsYou(kept, STUCK) : limitReached(kept, settings);
+    }
   },
   answered: { from: ["Needs you"], by: ["owner"], to: task => newAttempt(task) },
   stop: {

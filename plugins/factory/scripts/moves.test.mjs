@@ -11,14 +11,14 @@ const SETTINGS = {
 };
 const SENDERS = {
   approve: ["owner"], answered: ["owner"], stop: ["owner"], resume: ["owner"], retry: ["owner"], cancel: ["owner"],
-  start: ["program"], review_passed: ["program"], review_failed: ["program"], agent_failed: ["program"],
+  start: ["program"], review_passed: ["program"], review_failed: ["program"], agent_failed: ["program"], breaker_tripped: ["program"],
   checks_passed: ["script"], checks_failed: ["script"], merge_blocked: ["script"], merge_done: ["script"],
   owner_merged: ["script"], verify_passed: ["script"], verify_failed: ["script"],
   built: ["builder"], too_big: ["builder"], gate_safe: ["gatekeeper"], gate_not_yet: ["gatekeeper"], ask: ["builder", "gatekeeper"]
 };
 const INPUTS = {
   review_passed: { chosen: ["code", "qa"], passed: ["qa", "code", "ui"] }, gate_not_yet: { reasons: ["Tests are thin"] },
-  owner_merged: { inMilestoneBranch: true }, verify_failed: { undone: true }, agent_failed: { restarted: false },
+  owner_merged: { inMilestoneBranch: true }, verify_failed: { undone: true }, agent_failed: { restarted: false }, breaker_tripped: { rule: "nothing_changed" },
   ask: { reason: "Costs money", ask: "May we spend it?" }
 };
 const POOL = ["owner", "program", "script", "builder", "gatekeeper", "security_quick", "security", "code", "ui", "qa", "reviewer",
@@ -44,6 +44,7 @@ const ALLOWED = [
   ["too_big", "Building", ["build", "fix"], "Needs you/question", { reason: "Plan does not cover it" }],
   ...[AGENT_BUILD, AGENT_REVIEW].flatMap(([status, steps]) => [["agent_failed", status, steps, null],
     ["agent_failed", status, steps, "Needs you/question", { input: { restarted: true }, reason: "Agents are stuck" }]]),
+  ...[["Building", BUILDING], ["Review", ["review", "gate"]]].map(([status, steps]) => ["breaker_tripped", status, steps, "Building/fix"]),
   ...ACTIVE.flatMap(([status, steps]) => [["stop", status, steps, null, { stopped: true }],
     ["resume", status, steps, null, { task: { stopped: true } }]]),
   ...[["Ready", ["waiting"]], ["Needs you", NEEDS], ["Building", BUILDING], ["Review", ["review", "gate"]]]
@@ -135,6 +136,8 @@ test("a missing or wrong input is refused", () => {
     owner_merged: [{}, { inMilestoneBranch: false }, { inMilestoneBranch: "true" }, { inMilestoneBranch: 1 }],
     verify_failed: [{}, { undone: false }, { undone: "true" }, { undone: 1 }],
     agent_failed: [{}, { restarted: "false" }, { restarted: 0 }, { restarted: null }, { restarted: undefined }],
+    breaker_tripped: [{}, { rule: "stuck" }, { rule: "toString" }, { rule: ["nothing_changed"] }, { rule: "nothing_changed", reasons: [] },
+      { rule: "nothing_changed", reasons: [" "] }, { rule: "nothing_changed", reasons: PII }],
     ask: [{}, { reason: "Costs money" }, { ask: "May we spend it?" }, { reason: "Agents are stuck", ask: "x" },
       { reason: "Ready for you to merge", ask: "x" }, { reason: "toString", ask: "x" }, { reason: ["Costs money"], ask: "x" },
       { reason: "Costs money", ask: "" }, { reason: "Costs money", ask: " " }, { reason: "Costs money", ask: 5 }]
@@ -194,6 +197,30 @@ test("the gatekeeper's reasons become open must-fix findings with the next free 
       assert.equal(out.status, status);
       assert.deepEqual(out.findings, [...findings, gatekeeper(first, reasons[0]), gatekeeper(first + 1, reasons[1])]);
     }
+});
+
+test("a tripped breaker skips the tries left but not the last try", () => {
+  const steps = CASES.filter(c => c.name === "breaker_tripped");
+  for (const rule of ["nothing_changed", "same_checks_fail", "same_findings_open"]) for (const c of steps) {
+    const trip = (more, over) => ok(world([task(c.status, c.step, more)], over), ev("breaker_tripped", { rule }))[3];
+    assert.deepEqual(pick(trip({ checkFixes: 1 }), "step", "round", "checkFixes", "lastTry"), { step: "fix", round: 2, checkFixes: 0, lastTry: true });
+    for (const out of [trip({ lastTry: true }), trip({}, { review: { lastTry: false } })])
+      assert.deepEqual(pick(out, "status", "step", "reason"), { status: "Needs you", step: "question", reason: "Agents are stuck" });
+  }
+});
+
+test("running out of agents gives no last try", () => {
+  for (const c of CASES.filter(c => c.name === "breaker_tripped")) for (const lastTry of [true, false]) {
+    const out = ok(caseState(c, { lastTry }), ev("breaker_tripped", { rule: "out_of_agents" }))[3];
+    assert.deepEqual(pick(out, "status", "step", "reason"), { status: "Needs you", step: "question", reason: "Agents are stuck" });
+  }
+});
+
+test("a breaker that trips at the gate keeps the gatekeeper's reasons", () => {
+  const event = ev("breaker_tripped", { rule: "same_findings_open", reasons: ["Tests are thin"] });
+  const out = ok(world([task("Review", "gate", { findings: [] })]), event)[3];
+  assert.deepEqual(out.findings, [{ id: 1, role: "gatekeeper", level: "must_fix", text: "Tests are thin", file: null, state: "open" }]);
+  for (const [status, step] of [["Building", "fix"], ["Review", "review"]]) no(world([task(status, step)]), event);
 });
 
 test("review passes only when every chosen reviewer passed and no must-fix is open", () => {
