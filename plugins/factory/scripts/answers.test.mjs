@@ -38,14 +38,14 @@ const states = result => Object.fromEntries(result.findings.map(x => [x.id, x.st
 
 test("badly shaped answers are refused", () => {
   const cases = [
-    ["code", { ...send(review("pass")), extra: 1 }, /sent must not have the field "extra"/],
-    ["code", send(review("pass", { extra: true })), /sent\.answer must not have the field "extra"/],
-    ["code", send(review("fail", { findings: [{ ...must("x"), extra: 1 }] })), /sent\.answer\.findings\[0\] must not have the field "extra"/],
+    ["code", { ...send(review("pass")), extra: 1 }, /sent must not have an unknown field/],
+    ["code", send(review("pass", { extra: true })), /sent\.answer must not have an unknown field/],
+    ["code", send(review("fail", { findings: [{ ...must("x"), extra: 1 }] })), /sent\.answer\.findings\[0\] must not have an unknown field/],
     ["code", send(review("maybe")), /sent\.answer\.verdict must be one of: pass, fail/],
     ["code", { action: "act-1", version: "a".repeat(40) }, /sent\.answer is missing/],
     ["code", { ...send(review("pass")), version: "abc" }, /sent\.version must be a full Git commit id/],
     ["code", "text", /sent must be an object/],
-    ["builder", send(build("done", { extra: 1 })), /sent\.answer must not have the field "extra"/],
+    ["builder", send(build("done", { extra: 1 })), /sent\.answer must not have an unknown field/],
     ["builder", send(build("ask", { reason: "Because" })), /sent\.answer\.reason must be one of/],
     ["gatekeeper", send(gate("not_yet", { reasons: [] })), /sent\.answer\.reasons must not be empty/],
     ["wizard", send(review("pass")), /does not accept an answer/],
@@ -207,7 +207,7 @@ test("problems never repeat sent text or numbers", () => {
   const mail = "jo@example.com", id = 5550100;
   const t = task([f(1, "code")]);
   const cases = [
-    ["code", { ...send(review("pass")), [mail]: mail }, /a field with an unusual name/],
+    ["code", { ...send(review("pass")), [mail]: mail }, /sent must not have an unknown field/],
     ["code", { action: mail, version: mail, answer: review(mail, { summary: mail }) }, /sent\.version must be a full Git commit id/],
     ["code", send(review("fail", { findings: [{ level: mail, text: id, file: id }] })), /findings\[0\]\.level must be one of/],
     ["code", send(review("fail", { findings: [{ level: "must_fix", text: mail, file: id + 0.5 }] })), /findings\[0\]\.file must be text/],
