@@ -132,6 +132,9 @@ function el(tag, props = {}, ...kids) {
   node.append(...kids.flat(Infinity).filter(k => k !== null && k !== false && k !== undefined));
   return node;
 }
+// Shows **bold** and `code`. Still builds text nodes only.
+const rich = text => text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(x =>
+  /^\*\*[^*]+\*\*$/.test(x) ? el("strong", {}, x.slice(2, -2)) : /^`[^`]+`$/.test(x) ? el("code", {}, x.slice(1, -1)) : x);
 function svgEl(tag, props) {
   const node = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(props)) node.setAttribute(k, v);
@@ -164,12 +167,12 @@ function findingBox(f) {
   return el("div", { class: "finding" }, el("div", { class: "top" },
       f.url ? el("a", { href: f.url, rel: "noreferrer", target: "_blank" }, f.source) : el("span", { class: "muted" }, f.source),
       el("span", { style: "display:inline-flex;gap:4px" }, icon(i), label)),
-    el("p", {}, f.text));
+    el("p", {}, rich(f.text)));
 }
 const notesLink = q => q.notes && el("p", { style: "margin-top:8px" }, "Full notes: ", el("a", { href: `research/${q.notes}` }, q.notes));
-const answerText = q => [q.answer && el("p", {}, q.answer), q.why && el("p", { class: "muted" }, `Why: ${q.why}`)];
+const answerText = q => [q.answer && el("p", {}, rich(q.answer)), q.why && el("p", { class: "muted" }, "Why: ", rich(q.why))];
 function talkItem(t, q) {
-  return el("li", {}, el("div", {}, q && el("div", {}, go(q, "talk")), el("strong", {}, t.who), el("p", {}, t.text)), el("time", { class: "small muted", datetime: t.at }, when(t.at)));
+  return el("li", {}, el("div", {}, q && el("div", {}, go(q, "talk")), el("strong", {}, t.who), el("p", {}, rich(t.text))), el("time", { class: "small muted", datetime: t.at }, when(t.at)));
 }
 
 function fillPanel(q) {
@@ -178,12 +181,12 @@ function fillPanel(q) {
     el("div", { class: "panel-top" }, el("span", { class: "muted" }, KIND[q.kind]), el("button", { class: "btn", "data-key": "close", onclick: () => panel.close() }, "Close")),
     el("h2", { id: "panel-title" }, q.title),
     el("p", { style: "display:flex;gap:6px;margin-top:8px" }, icon(i), label),
-    el("p", { style: "margin-top:12px" }, q.question),
+    el("p", { style: "margin-top:12px" }, rich(q.question)),
     (q.answer || q.why) && el("div", { class: "answer" }, el("strong", {}, q.state === "left-out" ? "Left out" : "Answer"), answerText(q)),
     q.earlier.length > 0 && [el("h3", {}, "Earlier answers"), q.earlier.map(e => el("div", { class: "finding" },
-      el("div", { class: "top" }, el("span", { class: "muted" }, `Until ${when(e.on)}`)), el("p", {}, e.answer), el("p", { class: "muted" }, `Changed because: ${e.because}`)))],
+      el("div", { class: "top" }, el("span", { class: "muted" }, `Until ${when(e.on)}`)), el("p", {}, rich(e.answer)), el("p", { class: "muted" }, "Changed because: ", rich(e.because ?? ""))))],
     q.options.length > 0 && [el("h3", {}, "Options considered"), el("ul", {}, q.options.map(o => el("li", { class: "finding" },
-      el("div", { class: "top" }, el("strong", {}, o.name), o.chosen && el("span", { style: "display:inline-flex;gap:4px" }, icon("check"), "Chosen")), el("p", {}, o.note))))],
+      el("div", { class: "top" }, el("strong", {}, o.name), o.chosen && el("span", { style: "display:inline-flex;gap:4px" }, icon("check"), "Chosen")), el("p", {}, rich(o.note)))))],
     (q.findings.length > 0 || q.notes) && [el("h3", {}, "Findings"), notesLink(q), q.findings.map(findingBox)],
     el("h3", {}, "Conversation"),
     q.talk.length ? el("ol", { class: "steps" }, q.talk.map(t => talkItem(t))) : el("p", { class: "muted" }, "Nothing yet."),
@@ -327,7 +330,7 @@ function render() {
   app.replaceChildren(...[
     el("header", {}, el("div", {}, el("h1", {}, `${d.project}: Pathfinder`), el("p", { class: "goal" }, el("strong", {}, "Destination: "), d.destination.text || d.destination.title)), d.updatedAt && el("p", { class: "small muted" }, `Updated ${when(d.updatedAt)}`)),
     d.finished && el("section", { class: "answer", style: "margin-top:0" }, el("h2", {}, "The plan is ready"), el("p", {}, "Every question is settled and nothing is left unclear.")),
-    mine.length > 0 && el("section", { class: "next" }, el("h2", {}, icon("alert"), mine.length === 1 ? "1 question is ready for you" : `${mine.length} questions are ready for you`), el("ul", {}, mine.map(q => el("li", {}, go(q, "next"), el("p", {}, q.question))))),
+    mine.length > 0 && el("section", { class: "next" }, el("h2", {}, icon("alert"), mine.length === 1 ? "1 question is ready for you" : `${mine.length} questions are ready for you`), el("ul", {}, mine.map(q => el("li", {}, go(q, "next"), el("p", {}, rich(q.question)))))),
     el("section", { class: "progress" }, el("div", { class: "row" }, el("h2", {}, "Progress"), el("span", { class: "muted" }, `${done} of ${total} questions answered, ${count("working")} in progress, ${d.fog.length} not clear yet`)),
       el("div", { class: "track", role: "progressbar", "aria-label": "Questions answered", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(done) }, el("div", { style: `width:${100 * done / Math.max(1, total)}%` }))),
     el("section", {}, el("div", { class: "tabs", role: "group", "aria-label": "Show" }, Object.entries(VIEWS).map(([id, [label]]) => el("button", { "data-key": `view:${id}`, "aria-pressed": String(view === id), onclick: () => { view = id; saveAddress(); render(); } }, label))), VIEWS[view][1]())

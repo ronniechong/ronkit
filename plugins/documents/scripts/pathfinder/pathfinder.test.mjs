@@ -238,3 +238,12 @@ test("the page date is the latest entry", t => {
   assert.equal(pageData(read(t, { [S]: q({ body: talk }) })).updatedAt, "2026-01-10 09:05");
   assert.equal(pageData(read(t)).updatedAt, null);
 });
+
+test("the documented format passes its own check", t => {
+  const r = cli("format");
+  assert.equal(r.status, 0);
+  const [map, question] = [...r.stdout.matchAll(/```markdown\n([\s\S]*?)```/g)].map(m => m[1]);
+  const dir = folder(t, { "map.md": map, "questions/who-first.md": question, "questions/signin.md": q({ after: "who-first" }), "research/import-rules.md": "Notes\n" });
+  const c = cli("check", dir);
+  assert.equal(c.status, 0, c.stdout);
+});
