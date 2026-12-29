@@ -7,7 +7,7 @@ const WILDCARDS = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]" };
 // Node's own matcher skips hidden files, so "src/auth/**" would miss "src/auth/.env".
 const toPattern = glob => new RegExp(
   `^${glob.replace(/\*\*\/|\*\*|\*|\?|[\\^$.+()[\]{}|]/g, part => WILDCARDS[part] ?? `\\${part}`)}$`, "is");
-const anyMatch = (files, globs) => globs.map(toPattern).some(pattern => files.some(file => pattern.test(file)));
+export const anyMatch = (files, globs) => globs.map(toPattern).some(pattern => files.some(file => pattern.test(file)));
 
 // `quickFound`: the Security quick pass found something in this round.
 // `fixFiles`: the files changed by the latest fix. Without it, every file counts.

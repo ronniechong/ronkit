@@ -22,16 +22,16 @@ export const REASONS = [...AGENT_REASONS, "Agents are stuck", "Ready for you to 
 
 const lookUp = (table, key) => typeof key === "string" && Object.hasOwn(table, key) ? table[key] : null;
 
-const rule = (test, wants) => (value, at) => test(value) ? [] : [`${at} must be ${wants}`];
-const wholeNumber = min => rule(v => Number.isSafeInteger(v) && v >= min, `a whole number, ${min} or more`);
+export const rule = (test, wants) => (value, at) => test(value) ? [] : [`${at} must be ${wants}`];
+export const wholeNumber = min => rule(v => Number.isSafeInteger(v) && v >= min, `a whole number, ${min} or more`);
 const oneOf = names => rule(v => names.includes(v), `one of: ${names.join(", ")}`);
 const orNull = check => (value, at) => value === null ? [] : check(value, at);
-const text = rule(v => typeof v === "string" && v.trim() !== "", "text that is not empty");
+export const text = rule(v => typeof v === "string" && v.trim() !== "", "text that is not empty");
 const yesOrNo = rule(v => typeof v === "boolean", "true or false");
 const version = rule(v => typeof v === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(v), "a full Git commit id");
 const id = wholeNumber(1);
 
-const listOf = (item, min = 0) => (value, at) => {
+export const listOf = (item, min = 0) => (value, at) => {
   if (!Array.isArray(value)) return [`${at} must be a list`];
   if (value.length < min) return [`${at} must not be empty`];
   return Array.from(value, (v, i) => item(v, `${at}[${i}]`)).flat();
@@ -47,7 +47,7 @@ const FIELDS = [
 const nameOf = key => FIELDS.includes(key) ? `the field "${key}"` : "an unknown field";
 
 // `fieldsFor` gets the value, because some fields belong only with certain answers.
-const shape = fieldsFor => (value, at) => {
+export const shape = fieldsFor => (value, at) => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return [`${at} must be an object`];
   const fields = fieldsFor(value);
   return [
@@ -60,12 +60,19 @@ const shape = fieldsFor => (value, at) => {
 const newFinding = { level: oneOf(["must_fix", "suggestion"]), text, file: orNull(text) };
 const RECHECKED = ["fixed", "open", "accepted"];
 
+// Fields that a drafted task and a loaded one share.
+export const TASK_LABELS = {
+  type: oneOf(["feature", "bug", "chore", "docs", "test", "research"]),
+  size: oneOf(["S", "M"]),
+  risk: oneOf(["low", "high"])
+};
+
 const taskShape = shape(({ status }) => ({
   number: id,
-  type: oneOf(["feature", "bug", "chore", "docs", "test", "research"]),
+  type: TASK_LABELS.type,
   areas: listOf(text),
-  size: oneOf(["S", "M"]),
-  risk: oneOf(["low", "high"]),
+  size: TASK_LABELS.size,
+  risk: TASK_LABELS.risk,
   wave: wholeNumber(1),
   blockedBy: listOf(id),
   status: oneOf(Object.keys(STEPS)),
@@ -82,7 +89,7 @@ const taskShape = shape(({ status }) => ({
   ...(status === "Needs you" && { reason: oneOf(REASONS) })
 }));
 
-const repeated = values => [...new Set(values.filter((v, i) => values.indexOf(v) !== i))];
+export const repeated = values => [...new Set(values.filter((v, i) => values.indexOf(v) !== i))];
 
 export function checkTask(task) {
   const problems = taskShape(task, "task");
@@ -91,7 +98,7 @@ export function checkTask(task) {
 }
 
 // One example loop as a list of task numbers, or null.
-function findLoop(tasks) {
+export function findLoop(tasks) {
   const left = new Map(tasks.map(t => [t.number, t.blockedBy]));
   for (let before = -1; before !== left.size;) {
     before = left.size;
