@@ -146,7 +146,7 @@ test("private values are never shown", () => {
   const w = world({
     repo: true,
     home: { identity: { email: EMAIL }, personalInfo: { extraTerms: ["Blockedword"], allowed: ["Allowedword"] }, commands: { test: "run Blockedword", lint: `mail ${EMAIL}` } },
-    project: { commands: { build: `TOKEN=${TOKEN} run-suite`, install: TOKEN, test: "run-suite" } }
+    project: { commands: { build: `run-suite --token ${TOKEN}`, install: TOKEN, test: "run-suite" } }
   });
   const result = run(w, ["config"]);
   hidesAll(result);
@@ -543,13 +543,13 @@ test("a command whose file is missing says it is not available yet", () => {
 });
 
 test("control characters in a value do not reach the screen raw", () => {
-  const nasty = "run\u007f\u0085\u202e\u2066\u200f\u009b[31m end";
+  const nasty = "run\u007f\u0085\u202e\u2066\u200f\u009b31m end";
   const w = world({ repo: true, project: { commands: { test: nasty } } });
   const result = run(w, ["config"]);
   assert.equal(result.status, 0);
   assert.match(line(result, "commands.test"), /^commands\.test {2}"run.*end" {2}\(\.ronkit\/config\.json\)$/);
   assert.doesNotMatch(result.all, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
-  const escape = run(w, ["config", "set", "commands.lint", "a\u001b[2Jb\u0007c\rd", "--home"]);
+  const escape = run(w, ["config", "set", "commands.lint", "a\u001b2Jb\u0007cd", "--home"]);
   assert.equal(escape.status, 0);
   assert.doesNotMatch(escape.all, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });

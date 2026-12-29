@@ -89,9 +89,10 @@ function writeFile(path, value) {
 }
 
 // `place` is "home" or "project". `edits` is a list of `{ action, name, value }`, with the action "set", "add", "remove" or
-// "reset". They are saved together or not at all. Gives what `readSettings` gives; with `problems`, the file is as it was.
+// "reset". They are saved together or not at all, and only checked when `save` is false. Gives what `readSettings` gives, and `isChanged`.
+// With `problems`, the file is as it was.
 // It does not check the repo, so do that first for "project".
-export function changeSettings(where, place, edits) {
+export function changeSettings(where, place, edits, { save = true } = {}) {
   for (const { action, name, value } of edits) {
     if (!isSetting(name)) return {
       problems: joinSettings({ [place]: nest(name, value ?? null) }).problems ?? [`${place}: "${name}" is a group, so change one setting in it at a time`]
@@ -106,11 +107,13 @@ export function changeSettings(where, place, edits) {
   const changed = place in written ? written[place] : {}, before = JSON.stringify(changed);
   edits.forEach(change => edit(changed, change));
   const joined = joinSettings({ ...written, [place]: changed });
-  if (!joined.problems && JSON.stringify(changed) !== before) writeFile(path, changed);
-  return joined;
+  if (joined.problems) return joined;
+  const isChanged = JSON.stringify(changed) !== before;
+  if (save && isChanged) writeFile(path, changed);
+  return { ...joined, isChanged };
 }
 
-function show(name, { settings, sources }) {
+export function show(name, { settings, sources }) {
   const value = get(settings, name), from = sources[name].map(place => PLACES[place] ?? place).join(" and ");
   const personal = { email: settings.identity.email, blocked: settings.personalInfo.extraTerms, allowed: [], computerName: hostname() };
   const isSet = Array.isArray(value) ? value.length > 0 : value !== "";

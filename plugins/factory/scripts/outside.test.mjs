@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { git, github, graphql } from "./outside.mjs";
+import { git, github, graphql, runProject } from "./outside.mjs";
 
 const root = mkdtempSync(join(realpathSync(tmpdir()), "outside-test-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -244,4 +245,44 @@ test("a repo that is not owner/name is refused", () => {
 test("ordinary repo names are accepted", () => {
   reply();
   for (const repo of ["a/b", "jo-example/app", "Jo-9/my_app.js", "x/.github", "x/a-b.c_d"]) assert.equal(github(repo, "GET", "x").ok, true, repo);
+});
+
+const NODE = process.execPath;
+
+test("a project command gives its exit code", () => {
+  for (const code of [0, 1, 7, 255]) assert.equal(runProject([NODE, "-e", `process.exit(${code})`], root, 1), code);
+});
+
+test("a project command gets its arguments unchanged, with no shell", () => {
+  const out = join(root, "args.json"), marker = join(root, "run-marker");
+  const args = [...NASTY.map(arg => arg.replaceAll("MARK", marker)), "", " a  b ", "*", "~", "--", "-e"];
+  const script = `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(1)))`;
+  assert.equal(runProject([NODE, "-e", script, ...args], root, 1), 0);
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), args);
+  assert.equal(existsSync(marker), false);
+});
+
+test("a project command that is missing gives null", () => {
+  assert.equal(runProject(["no-such-program-zq", "a"], root, 1), null);
+  assert.equal(runProject([join(root, "nowhere", "run")], root, 1), null);
+});
+
+test("a project command that takes too long gives null", () => {
+  const started = Date.now();
+  assert.equal(runProject([NODE, "-e", "setTimeout(() => {}, 20000)"], root, 0.02), null);
+  assert.ok(Date.now() - started < 10000);
+});
+
+test("a project command runs in the given folder", () => {
+  const folder = mkdtempSync(join(root, "run-in-"));
+  assert.equal(runProject([NODE, "-e", 'require("node:fs").writeFileSync("here.txt", "x")'], folder, 1), 0);
+  assert.deepEqual(readdirSync(folder), ["here.txt"]);
+});
+
+test("a project command's output reaches neither stdout nor stderr", () => {
+  const url = new URL("./outside.mjs", import.meta.url).href;
+  const loud = "console.log('LOUD-OUT'); console.error('LOUD-ERR')";
+  const script = `import { runProject } from ${JSON.stringify(url)}; process.exitCode = runProject([process.execPath, "-e", ${JSON.stringify(loud)}], ${JSON.stringify(root)}, 1);`;
+  const { status, stdout, stderr } = spawnSync(NODE, ["--input-type=module", "-e", script], { encoding: "utf8" });
+  assert.deepEqual([status, stdout, stderr], [0, "", ""]);
 });
