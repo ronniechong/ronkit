@@ -60,12 +60,12 @@ export const shape = fieldsFor => (value, at) => {
 const newFinding = { level: oneOf(["must_fix", "suggestion"]), text, file: orNull(text) };
 const RECHECKED = ["fixed", "open", "accepted"];
 
+export const TYPES = ["feature", "bug", "chore", "docs", "test", "research"];
+export const SIZES = ["S", "M"];
+export const RISKS = ["low", "high"];
+
 // Fields that a drafted task and a loaded one share.
-export const TASK_LABELS = {
-  type: oneOf(["feature", "bug", "chore", "docs", "test", "research"]),
-  size: oneOf(["S", "M"]),
-  risk: oneOf(["low", "high"])
-};
+export const TASK_LABELS = { type: oneOf(TYPES), size: oneOf(SIZES), risk: oneOf(RISKS) };
 
 const taskShape = shape(({ status }) => ({
   number: id,
