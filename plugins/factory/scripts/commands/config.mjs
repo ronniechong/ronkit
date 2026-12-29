@@ -77,11 +77,11 @@ function edit(written, { action, name, value }) {
 }
 
 // The new file is complete before it takes the old one's place, so stopping halfway loses nothing.
-function writeFile(path, value) {
+export function writeFile(path, text) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const unfinished = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(unfinished, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    writeFileSync(unfinished, text, { mode: 0o600, flag: "wx" });
     renameSync(unfinished, path);
   } finally {
     rmSync(unfinished, { force: true });
@@ -109,7 +109,7 @@ export function changeSettings(where, place, edits, { save = true } = {}) {
   const joined = joinSettings({ ...written, [place]: changed });
   if (joined.problems) return joined;
   const isChanged = JSON.stringify(changed) !== before;
-  if (save && isChanged) writeFile(path, changed);
+  if (save && isChanged) writeFile(path, `${JSON.stringify(changed, null, 2)}\n`);
   return { ...joined, isChanged };
 }
 

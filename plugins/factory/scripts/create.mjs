@@ -37,7 +37,7 @@ const textsIn = (where, body) => Object.entries(body).flatMap(([name, value]) =>
 export const scanTexts = (texts, personal) =>
   texts.flatMap(({ where, text }) => scan(text, personal).map(finding => ({ where, ...finding })));
 
-const describe = ({ where, line, kind, shown }) => `${where}, line ${line}: ${kind} (${shown})`;
+export const describe = ({ where, line, kind, shown }) => `${where}, line ${line}: ${kind} (${shown})`;
 
 // Everything that would be posted. `draft` is the one given back by the draft check, and `repo` is GitHub's own name for it.
 // Gives `{ posts, texts, fingerprint }`, or `{ problems }`. The fingerprint is different when anything at all is.
@@ -91,6 +91,22 @@ function listAll(repo, query, pick, variables = {}) {
   }
 }
 
+// Issues that were closed as "not planned" were given up, so they do not count as a load.
+const isActive = ({ state, stateReason }) => state === "OPEN" || stateReason === "COMPLETED";
+
+// The ids of the loads with issues in a milestone that has one of these titles. Gives `{ loads }`, or `{ problems }`.
+export function findLoads(repo, titles) {
+  try {
+    const numbers = listAll(repo, MILESTONES, r => r.milestones).filter(m => titles.some(title => same(m.title, title))).map(m => m.number);
+    const issues = numbers.flatMap(number => listAll(repo, ISSUES, r => r.milestone?.issues, { number }));
+    const loads = issues.filter(i => i.viewerDidAuthor && isActive(i)).map(i => readMarker(i.body)?.load).filter(Boolean);
+    return { loads: [...new Set(loads)] };
+  } catch (error) {
+    if (error instanceof Stop) return { problems: error.message.split("\n") };
+    throw error;
+  }
+}
+
 const labelsIn = repo => new Set(listAll(repo, LABELS, r => r.labels).map(({ name }) => lower(name)));
 
 // The issue of each deliverable and task, by key, with everything about them that is not as it was approved.
@@ -104,8 +120,7 @@ function matchIssues({ deliverables, tasks }, nodes, load) {
   }));
   const numbers = list => list.map(({ number }) => `#${number}`).join(", ");
 
-  // Issues that were closed as "not planned" were given up, so they do not count as another load.
-  const others = all.filter(i => i.marker?.load && i.marker.load !== load && (i.state === "OPEN" || i.stateReason === "COMPLETED"));
+  const others = all.filter(i => i.marker?.load && i.marker.load !== load && isActive(i));
   if (others.length) problems.push(`this milestone already has issues from another load: ${numbers(others)}. Change those on GitHub, or close them as "not planned" to start over`);
 
   for (const { key, title } of [...deliverables, ...tasks]) {
