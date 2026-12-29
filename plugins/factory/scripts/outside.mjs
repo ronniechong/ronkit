@@ -1,4 +1,4 @@
-// The only file that starts other programs, which are Git and GitHub's `gh`.
+// The only file that starts other programs, which are Git, GitHub's `gh` and the project's own commands.
 // Each one gets a list of arguments and never a shell, so a title or text cannot become a command.
 // What they write as an error is dropped, because it can hold an address, an email or a token.
 
@@ -57,4 +57,11 @@ export function graphql(repo, query, variables = {}) {
   if (!REPO.test(repo)) throw new TypeError("a repo is needed, as owner/name");
   const [owner, name] = repo.split("/");
   return gh("POST", "graphql", { query, variables: { ...variables, owner, name } });
+}
+
+// Runs one of the project's own commands, as a list of words. Its output is not kept, because it can hold anything.
+// Gives the exit code, or null when it could not start, was stopped or took longer than `minutes`.
+export function runProject([program, ...args], cwd, minutes) {
+  const { status, error } = spawnSync(program, args, { cwd, stdio: "ignore", shell: false, timeout: minutes * 60_000 });
+  return error ? null : status;
 }

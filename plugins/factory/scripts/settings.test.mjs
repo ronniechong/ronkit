@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ranTooLong } from "./breaker.mjs";
 import { advance, newState } from "./engine.mjs";
 import { chooseReviewers } from "./reviewers.mjs";
-import { joinSettings } from "./settings.mjs";
+import { commandWords, joinSettings } from "./settings.mjs";
 import { recover } from "./recover.mjs";
 import { simulate } from "./simulate/milestone.mjs";
 
@@ -277,4 +277,42 @@ test("an agent that ran 30 minutes is not too long, 31 is", () => {
   assert.equal(ranTooLong({ ranMinutes: 30, waitedMinutes: 0 }, settings), false);
   assert.equal(ranTooLong({ ranMinutes: 31, waitedMinutes: 0 }, settings), true);
   assert.equal(ranTooLong({ ranMinutes: 40, waitedMinutes: 10 }, settings), false);
+});
+
+const COMMAND_NAMES = ["install", "test", "lint", "build"];
+const GOOD_COMMANDS = [
+  ["npm test", ["npm", "test"]], ["make -j 4", ["make", "-j", "4"]], ["npm 'a b' \"c d\"", ["npm", "a b", "c d"]],
+  ["echo a\"b c\"d", ["echo", "ab cd"]], ["echo a'b c'd\"e f\"", ["echo", "ab cde f"]], ["npm test ''", ["npm", "test", ""]],
+  ["npm test \"\"", ["npm", "test", ""]], ["node --test 'x/*.mjs'", ["node", "--test", "x/*.mjs"]], ["echo a#b a~b", ["echo", "a#b", "a~b"]],
+  ["node --x=1", ["node", "--x=1"]], ["npm    run   test", ["npm", "run", "test"]], ["npm\ttest\t-q", ["npm", "test", "-q"]],
+  ["echo '$X' 'a && b' \"a | b\"", ["echo", "$X", "a && b", "a | b"]], ["echo \"# x\"", ["echo", "# x"]], ["a", ["a"]]
+];
+const BAD_COMMANDS = [
+  "&&", "||", ";", "|", "&", ">", "<", "$X", "$(x)", "`x`", "\"`x`\"", "\"$X\"", "\\", "a\\ b", "\"a\\b\"", "*", "?", "[a]", "{a,b}", "~/x", "# x", "(x)", "\"a\nb\"", "'a\nb'",
+  "\"x", "'x", "\"x'", "''"
+];
+
+test("a command is split into words, without a shell", () => {
+  for (const [text, expected] of GOOD_COMMANDS) {
+    assert.deepEqual(commandWords(text), expected, text);
+    for (const name of COMMAND_NAMES) {
+      const { settings, problems } = join("project", at(`commands.${name}`, text));
+      assert.deepEqual([problems, settings.commands[name]], [undefined, text], `${name}: ${text}`);
+    }
+  }
+});
+
+test("a command that needs a shell is refused by name, without its value", () => {
+  const inside = BAD_COMMANDS.filter(bit => bit !== "''");
+  const wrapped = [...inside.map(bit => `Zq ${bit} x`), ...inside.map(bit => `Zq ${bit}`), ...BAD_COMMANDS, "NAME=1 npm test", "Zq=1 npm test", "npm\ntest", "npm test\n"];
+  for (const text of wrapped) {
+    assert.equal(commandWords(text), null, JSON.stringify(text));
+    for (const name of COMMAND_NAMES) {
+      const { settings, problems } = join("home", at(`commands.${name}`, text));
+      assert.equal(settings, undefined, JSON.stringify(text));
+      assert.equal(problems.length, 1);
+      assert.ok(problems[0].startsWith(`home: commands.${name} must be one command`), problems[0]);
+      assert.ok(!problems[0].includes("Zq"), problems[0]);
+    }
+  }
 });

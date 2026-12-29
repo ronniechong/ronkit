@@ -11,7 +11,28 @@ const yesOrNo = rule(v => typeof v === "boolean", "true or false");
 const listOf = (test, wants) => rule(v => Array.isArray(v) && v.every(test), `a list of ${wants}`);
 
 const isTrimmed = v => typeof v === "string" && v !== "" && v.trim() === v;
-const command = rule(v => v === "" || isTrimmed(v), "a command without spaces around it, or empty");
+
+// Commands never run in a shell, so anything only a shell understands is refused here instead of going wrong later:
+// "a && b", "a | b", "$HOME", "*.js", "~/x" and "NAME=1 a". Inside quotes most of it is ordinary text.
+const WORD = /(?:'[^'\n]*'|"[^"$`\\\n]*"|[^\s'"$`\\|&;<>()*?[\]{}~#]|(?<=[^\s])[~#])+/y;
+
+// The program and its arguments, or null when the command needs a shell.
+export function commandWords(command) {
+  const words = [];
+  for (let at = 0; at < command.length;) {
+    WORD.lastIndex = at;
+    const [word] = WORD.exec(command) ?? [];
+    if (!word) return null;
+    words.push(word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double));
+    at = WORD.lastIndex;
+    const [spaces] = command.slice(at).match(/^[ \t]*/);
+    if (!spaces && at < command.length) return null;
+    at += spaces.length;
+  }
+  return !words.length || !words[0] || /^\w+=/.test(command) ? null : words;
+}
+const command = rule(v => v === "" || (isTrimmed(v) && commandWords(v) !== null),
+  "one command without spaces around it, or empty. It does not run in a shell, so put anything with &&, |, $ or * in a script and name that");
 const email = rule(v => v === "" || (typeof v === "string" && /^[^\s@<>]+@[^\s@<>]+$/.test(v)), "one email address, or empty");
 const words = listOf(isTrimmed, "texts that are not empty and have no spaces around them");
 
