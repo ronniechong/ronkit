@@ -36,8 +36,10 @@ These are fine: products, companies, libraries and services the software uses
 ("Stripe", "Jenkins"); technical words that are also names ("Ada", "Dijkstra's
 algorithm"); roles in the software ("the user", "an admin", "the owner of the
 list"); names that are clearly made-up test data; file paths inside the project;
-`@names` of packages; decisions given with only a technical reason; and the
-hidden `<!-- factory ... -->` line.
+`@names` of packages; the account name in the name or address of a repo, such as
+`acme-dev` in `acme-dev/website`; decisions given with only a technical reason; and
+the hidden `<!-- factory ... -->` line. An account name anywhere else, such as "ask
+`acme-dev`", is a person.
 
 When you are not sure, report it. A wrong alarm costs one changed sentence.
 
