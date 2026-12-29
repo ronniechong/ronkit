@@ -19,7 +19,7 @@ Plugins here are organized by **category**, not one-plugin-per-skill: each plugi
 | `documents` | 0.14.0 | Skills for managing project documentation | `/plugin install documents@ronkit` |
 | `security` | 0.2.0 | Skills for information-risk security review | `/plugin install security@ronkit` |
 | `development` | 0.1.0 | Skills for setting up development tooling and repo infrastructure | `/plugin install development@ronkit` |
-| `factory` | 0.1.0 | Turns a planned milestone into GitHub issues that agents build, review and merge (in development, nothing to use yet) | `/plugin install factory@ronkit` |
+| `factory` | 0.1.0 | Turns a planned milestone into GitHub issues that agents build, review and merge (in development — preparing a repo and creating issues work; agents do not run yet) | `/plugin install factory@ronkit` |
 
 ### test
 
@@ -51,7 +51,13 @@ Plugins here are organized by **category**, not one-plugin-per-skill: each plugi
 
 ### factory
 
-In development. It has no skills or commands yet, so there is no reason to install it.
+In development. The planning half works today — issues are created only after you approve them, and nothing runs the tasks yet. See [plugins/factory/README.md](plugins/factory/README.md) for the posting checks and what is still to come.
+
+- **`setup`** — prepares a repo for the factory: checks that Git would really push to a github.com repo your login owns and that commits would use your configured email, saves the install/test/lint/build commands, and creates the labels on GitHub. Runs only when you type `/factory:setup`.
+- **`load`** — turns a planned milestone into GitHub issues: drafts the tasks, asks every open question together, shows the tasks and waves for approval, checks the exact texts twice (a pattern scan and a read-only agent) before anything is posted, then creates the milestone, issues and "blocked by" links. Run it: `/factory:load <milestone file or name>`.
+- **`config`** — shows every factory setting with where its value comes from (`~/.ronkit/config.json` vs `.ronkit/config.json`), and changes one, refusing mistakes by name. Trigger it: `/factory:config`, or ask to see or change a factory setting, such as "work on two tasks at once".
+
+Created issues carry labels, a parent and "blocked by" links, so they can be built by hand. Needs [Node.js](https://nodejs.org/) 22+ and `gh` signed in to github.com.
 
 ## Updating
 
