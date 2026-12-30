@@ -527,14 +527,14 @@ test("a command used wrongly gives exit 2 and the usage", () => {
     assert.deepEqual(state(homeFile(w)), before, label);
     assert.equal(existsSync(join(w.repo, ".ronkit")), false, label);
   }
-  assert.match(run(world(), []).stdout, /Usage: node factory\.mjs <config\|setup\|draft>/);
+  assert.match(run(world(), []).stdout, /Usage: node factory\.mjs <config\|setup\|draft\|run\|stop\|task\|status\|next\|work\|wait\|recover\|hook\|usage-line>/);
 });
 
 test("a command whose file is missing says it is not available yet", () => {
   const copy = join(root, "scripts-copy");
   cpSync(new URL("./", import.meta.url), copy, { recursive: true, filter: source => !source.endsWith(".test.mjs") });
   for (const name of ["setup", "draft"]) rmSync(join(copy, "commands", `${name}.mjs`), { force: true });
-  for (const name of ["setup", "draft"]) {
+  for (const name of ["setup", "draft", "run", "usage-line"]) {
     const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, "factory.mjs"), name], { cwd: root, encoding: "utf8", env: { ...process.env, HOME: join(root, "home") } });
     assert.deepEqual([status, stdout, stderr], [1, `"${name}" is not available yet\n`, ""]);
   }

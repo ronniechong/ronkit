@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
-import { git, github, graphql, runProject } from "./outside.mjs";
+import { fileURLToPath } from "node:url";
+import { git, github, graphql, runProject, wrapperWorks } from "./outside.mjs";
 
 const root = mkdtempSync(join(realpathSync(tmpdir()), "outside-test-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -56,9 +57,11 @@ test("detection notices every way of starting a program", () => {
 });
 
 test("only outside.mjs can start a program", () => {
-  const files = readdirSync(SCRIPTS, { recursive: true }).filter(name => name.endsWith(".mjs") && !name.endsWith(".test.mjs"));
-  assert.ok(files.includes("outside.mjs"));
-  const starters = files.filter(name => SPAWNERS.test(readFileSync(new URL(name, SCRIPTS), "utf8")));
+  const HOOKS = new URL("../hooks/", import.meta.url);
+  const find = (folder, label) => existsSync(folder) ? readdirSync(folder, { recursive: true }).filter(name => name.endsWith(".mjs") && !name.endsWith(".test.mjs")).map(name => [`${label}${name}`, new URL(name, folder)]) : [];
+  const files = [...find(SCRIPTS, ""), ...find(HOOKS, "hooks/")];
+  assert.ok(files.some(([name]) => name === "outside.mjs"));
+  const starters = files.filter(([, address]) => SPAWNERS.test(readFileSync(address, "utf8"))).map(([name]) => name);
   assert.deepEqual(starters, ["outside.mjs"]);
 });
 
@@ -285,4 +288,203 @@ test("a project command's output reaches neither stdout nor stderr", () => {
   const script = `import { runProject } from ${JSON.stringify(url)}; process.exitCode = runProject([process.execPath, "-e", ${JSON.stringify(loud)}], ${JSON.stringify(root)}, 1);`;
   const { status, stdout, stderr } = spawnSync(NODE, ["--input-type=module", "-e", script], { encoding: "utf8" });
   assert.deepEqual([status, stdout, stderr], [0, "", ""]);
+});
+
+const GIT_IDENTITY = [["user.name", "t"], ["user.email", "t@example.com"]];
+function repo(name) {
+  const folder = join(root, name);
+  mkdirSync(folder);
+  spawnSync("git", ["init", "-q"], { cwd: folder });
+  for (const [key, value] of GIT_IDENTITY) spawnSync("git", ["config", key, value], { cwd: folder });
+  return folder;
+}
+const plant = (file, mark) => {
+  writeFileSync(file, `#!/bin/sh\ntouch ${JSON.stringify(mark)}\n`);
+  chmodSync(file, 0o755);
+};
+const COMMIT = ["git", "commit", "-q", "--allow-empty", "-m", "x"];
+
+test("git ignores hooks and a file watcher that a repo has planted", () => {
+  const folder = repo("planted");
+  const hookMark = join(root, "hook-mark"), watchMark = join(root, "watch-mark");
+  plant(join(folder, ".git", "hooks", "pre-commit"), hookMark);
+  plant(join(folder, "watch.sh"), watchMark);
+  spawnSync("git", ["config", "core.fsmonitor", join(folder, "watch.sh")], { cwd: folder });
+  assert.equal(git(["commit", "-q", "--allow-empty", "-m", "x"], folder).ok, true);
+  assert.equal(git(["status"], folder).ok, true);
+  assert.deepEqual([existsSync(hookMark), existsSync(watchMark)], [false, false]);
+  spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "y"], { cwd: folder });
+  spawnSync("git", ["status"], { cwd: folder });
+  assert.deepEqual([existsSync(hookMark), existsSync(watchMark)], [true, true], "the planted programs do run when git is started plainly");
+});
+
+test("git takes a time limit in minutes", () => {
+  const started = Date.now();
+  assert.deepEqual(git(["-c", "alias.slow=!exec sleep 20", "slow"], root, { minutes: 0.01 }), { ok: false, code: null, out: "" });
+  assert.ok(Date.now() - started < 10000);
+});
+
+const LOGINS = { GH_TOKEN: "a", GITHUB_TOKEN: "b", GH_ENTERPRISE_TOKEN: "c", SSH_AUTH_SOCK: "/tmp/agent", SSH_ASKPASS: "/tmp/ask", GIT_SSH: "/tmp/ssh", GIT_CONFIG_PARAMETERS: "'user.name=x'" };
+const dump = path => `require("node:fs").writeFileSync(${JSON.stringify(path)}, JSON.stringify(process.env))`;
+
+test("a project command has no login, and git itself keeps its environment", () => {
+  const file = join(root, "env.json");
+  Object.assign(process.env, LOGINS);
+  try {
+    assert.equal(runProject([NODE, "-e", dump(file)], root, 1), 0);
+    const seen = JSON.parse(readFileSync(file, "utf8"));
+    for (const name of Object.keys(LOGINS)) assert.equal(name in seen, false, name);
+    assert.deepEqual([seen.GIT_TERMINAL_PROMPT, seen.GH_PROMPT_DISABLED, seen.GH_CONFIG_DIR], ["0", "1", "/var/empty"]);
+    const own = git(["-c", "alias.env=!env", "env"], root).out;
+    assert.match(own, /^GH_TOKEN=a$/m);
+    assert.doesNotMatch(own, /^GIT_CONFIG_COUNT=|^GIT_ASKPASS=/m);
+  } finally {
+    for (const name of Object.keys(LOGINS)) delete process.env[name];
+  }
+});
+
+test("a project command cannot use the owner's git credential helpers", () => {
+  const mark = join(root, "helper-mark"), helper = join(root, "helper.sh");
+  writeFileSync(helper, `#!/bin/sh\ntouch ${mark}\necho username=jo\necho password=SECRET\n`);
+  chmodSync(helper, 0o755);
+  writeFileSync(join(root, "gitconfig"), `[credential]\n\thelper = ${helper}\n[credential "https://example.com"]\n\thelper = ${helper}\n`);
+  const ask = ["/bin/sh", "-c", 'printf "protocol=https\\nhost=example.com\\n\\n" | git credential fill'];
+  try {
+    const plain = spawnSync(ask[0], ask.slice(1), { encoding: "utf8" });
+    assert.match(plain.stdout, /password=SECRET/, "the helper is used when git is started plainly");
+    rmSync(mark);
+    const kept = join(root, "credential.out");
+    assert.notEqual(runProject(ask, root, 1, { keepIn: kept }), 0);
+    assert.doesNotMatch(readFileSync(kept, "utf8"), /SECRET/);
+    assert.equal(existsSync(mark), false);
+  } finally {
+    writeFileSync(join(root, "gitconfig"), "");
+  }
+});
+
+test("planted hooks do not run when a project command commits", () => {
+  const folder = repo("commit-by-command");
+  const mark = join(root, "command-mark");
+  plant(join(folder, ".git", "hooks", "pre-commit"), mark);
+  assert.equal(runProject(COMMIT, folder, 1), 0);
+  assert.equal(existsSync(mark), false);
+  assert.match(git(["log", "--format=%s"], folder).out, /^x\n$/);
+});
+
+test("keepIn holds stdout and stderr, replaces what was there and is for the owner only", () => {
+  const file = join(root, "kept.txt");
+  assert.equal(runProject([NODE, "-e", "console.log('OUT-LINE'); console.error('ERR-LINE')"], root, 1, { keepIn: file }), 0);
+  const kept = readFileSync(file, "utf8");
+  assert.ok(kept.includes("OUT-LINE") && kept.includes("ERR-LINE"));
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  chmodSync(file, 0o644);
+  assert.equal(runProject([NODE, "-e", "console.log('SECOND')"], root, 1, { keepIn: file }), 0);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(readFileSync(file, "utf8"), "SECOND\n");
+});
+
+test("what a command that takes too long started is stopped with it", async () => {
+  const pidFile = join(root, "child.pid");
+  const script = `const c = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setTimeout(() => {}, 30000)`;
+  assert.equal(runProject([NODE, "-e", script], root, 0.05), null);
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  try {
+    for (let i = 0; i < 40 && alive(); i++) await new Promise(done => setTimeout(done, 50));
+    assert.equal(alive(), false);
+  } finally {
+    try { process.kill(pid, "SIGKILL"); } catch {}
+  }
+});
+
+// The wrapper is macOS's own. Temporary folders are always writable inside it, so the test folder is in this plugin.
+const MAC = { skip: process.platform !== "darwin" && "needs macOS" };
+const OTHER = { skip: process.platform === "darwin" && "needs another system than macOS" };
+const PLUGIN_FOLDER = fileURLToPath(new URL("../", import.meta.url));
+const base = mkdtempSync(join(PLUGIN_FOLDER, ".test-"));
+after(() => rmSync(base, { recursive: true, force: true }));
+const WORK = join(base, "work \"q\" (b) [c] 'd'"), EXTRA = join(base, "extra"), AWAY = join(base, "away");
+for (const folder of [WORK, EXTRA, AWAY]) mkdirSync(folder);
+symlinkSync(AWAY, join(WORK, "link"));
+const WRAPPER = { writable: [EXTRA] };
+const inside = (words, options = WRAPPER, keepIn = null) => runProject(words, WORK, 1, { wrapper: options, keepIn });
+const WRITE = file => ["/bin/sh", "-c", 'echo x > "$1"', "sh", file];
+
+test("in the wrapper a command writes in its folder and in `writable`, and nowhere else", MAC, () => {
+  const cases = [
+    ["its folder", join(WORK, "a.txt"), true], ["a writable folder", join(EXTRA, "a.txt"), true], ["a folder next to it", join(AWAY, "a.txt"), false],
+    ["the plugin folder", join(base, "a.txt"), false], ["a link in its folder", join(WORK, "link", "a.txt"), false]
+  ];
+  for (const [label, file, allowed] of cases) {
+    assert.equal(inside(WRITE(file)) === 0, allowed, label);
+    assert.equal(existsSync(file), allowed, label);
+  }
+});
+
+test("in the wrapper exit codes pass through, and a missing program gives null", MAC, () => {
+  for (const code of [0, 1, 7]) assert.equal(inside(["/bin/sh", "-c", `exit ${code}`]), code);
+  assert.equal(inside([join(base, "no-such-program")]), null);
+});
+
+test("in the wrapper the secrets of the home folder cannot be read", MAC, () => {
+  const home = process.env.HOME;
+  const secrets = [".ssh/id_test", ".config/gh/hosts.yml", ".netrc", ".git-credentials"];
+  for (const secret of secrets) {
+    mkdirSync(join(home, secret, ".."), { recursive: true });
+    writeFileSync(join(home, secret), "SECRET-VALUE");
+  }
+  writeFileSync(join(home, "readable"), "SECRET-VALUE");
+  const kept = join(root, "secrets.out");
+  for (const secret of secrets) {
+    assert.notEqual(inside(["/bin/cat", join(home, secret)], WRAPPER, kept), 0, secret);
+    assert.doesNotMatch(readFileSync(kept, "utf8"), /SECRET-VALUE/, secret);
+  }
+  assert.equal(inside(["/bin/cat", join(home, "readable")], WRAPPER, kept), 0);
+  assert.match(readFileSync(kept, "utf8"), /SECRET-VALUE/);
+});
+
+test("in the wrapper this computer can be reached and nothing else", MAC, async () => {
+  const server = spawn(NODE, ["-e", 'const s = require("node:http").createServer((q, r) => r.end("HELLO-LOCAL")); s.listen(0, "127.0.0.1", () => console.log(s.address().port));'], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const port = await new Promise(done => server.stdout.once("data", data => done(Number(data))));
+    const kept = join(root, "net.out");
+    assert.equal(inside(["/usr/bin/curl", "-sS", "--max-time", "5", `http://127.0.0.1:${port}/`], WRAPPER, kept), 0);
+    assert.equal(readFileSync(kept, "utf8"), "HELLO-LOCAL");
+    const started = Date.now();
+    const reach = 'require("node:net").connect(80, "192.0.2.1").setTimeout(5000, () => process.exit(4)).on("error", e => { console.log(e.code); process.exit(3); })';
+    assert.equal(inside([NODE, "-e", reach], WRAPPER, kept), 3);
+    assert.equal(readFileSync(kept, "utf8"), "EPERM\n");
+    assert.ok(Date.now() - started < 4000);
+  } finally {
+    server.kill();
+  }
+});
+
+test("in the wrapper a folder name cannot add a rule", MAC, () => {
+  const rule = join(base, 'x") (allow file-write*) (subpath ("y');
+  mkdirSync(rule);
+  const away = join(AWAY, "rule.txt");
+  assert.equal(wrapperWorks(rule, {}), true);
+  assert.notEqual(runProject(WRITE(away), rule, 1, { wrapper: {} }), 0);
+  assert.equal(existsSync(away), false);
+  assert.equal(runProject(WRITE(join(rule, "in.txt")), rule, 1, { wrapper: {} }), 0);
+});
+
+test("the wrapper is not used when it does not hold", MAC, () => {
+  const mark = join(WORK, "ran.txt");
+  assert.equal(wrapperWorks(WORK, WRAPPER), true);
+  assert.equal(wrapperWorks(join(base, "missing"), {}), false);
+  const own = { writable: [fileURLToPath(new URL("./", import.meta.url))] };
+  assert.equal(wrapperWorks(WORK, own), false);
+  assert.equal(runProject(WRITE(mark), WORK, 1, { wrapper: own }), null);
+  assert.equal(runProject(WRITE(mark), join(base, "missing"), 1, { wrapper: {} }), null);
+  assert.equal(existsSync(mark), false);
+});
+
+test("without macOS there is no wrapper and nothing runs in it", OTHER, () => {
+  const mark = join(root, "other-mark");
+  assert.equal(wrapperWorks(root, {}), false);
+  assert.equal(runProject(WRITE(mark), root, 1, { wrapper: {} }), null);
+  assert.equal(existsSync(mark), false);
 });

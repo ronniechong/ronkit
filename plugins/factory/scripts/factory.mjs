@@ -4,7 +4,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 
-const COMMANDS = ["config", "setup", "draft"];
+const COMMANDS = [
+  "config", "setup", "draft", "run", "stop", "task", "status", "next", "work", "wait", "recover", "hook", "usage-line"
+];
 
 // Settings can hold any character, and control characters must not reach the terminal.
 const say = line => console.log(line.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " "));

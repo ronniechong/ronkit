@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const outside = code =>
@@ -22,8 +22,13 @@ test("an outside package is noticed however it is loaded", () => {
   assert.deepEqual(outside(code), ["one", "two", "three", "four", "five", "six"]);
 });
 
+// The .mjs files of the scripts and of the hooks, as [name, address]. The hooks folder may hold none.
+const sources = skip => [["", "./"], ["hooks/", "../hooks/"]].flatMap(([label, path]) => {
+  const folder = new URL(path, import.meta.url);
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder, { recursive: true }).filter(name => name.endsWith(".mjs") && !skip(name)).map(name => [`${label}${name}`, new URL(name, folder)]);
+});
+
 test("the scripts use only what comes with Node", () => {
-  const folder = new URL("./", import.meta.url);
-  const scripts = readdirSync(folder, { recursive: true }).filter(name => name.endsWith(".mjs") && name !== "packages.test.mjs");
-  for (const name of scripts) assert.deepEqual(outside(readFileSync(new URL(name, folder), "utf8")), [], name);
+  for (const [name, address] of sources(name => name === "packages.test.mjs")) assert.deepEqual(outside(readFileSync(address, "utf8")), [], name);
 });
