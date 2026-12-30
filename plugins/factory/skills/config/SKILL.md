@@ -35,8 +35,9 @@ show the settings grouped, with the ones that are not defaults first.
 3. Use `add` and `remove` for lists. `set` replaces the whole list, and the
    private lists do not show what they already hold. `reset` removes the value
    from that place, so the next one counts again.
-4. Say what changed, from what to what, and that agents already running keep
-   the old value. If the value shown did not change, another place wins: say which.
+4. Say what changed, from what to what, and that a run that is going on keeps
+   the old value: a change counts from the next `/factory:run`. If the value
+   shown did not change, another place wins: say which.
 
 ## Rules
 
