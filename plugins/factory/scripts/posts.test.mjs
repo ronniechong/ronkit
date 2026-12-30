@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkDraft } from "./draft.mjs";
-import { attemptComment, issuePosts, needsYouComment, readComments, readMarker } from "./posts.mjs";
+import { LONGEST_BODY, attemptComment, finalPullRequestPost, issuePosts, needsYouComment, pullRequestPost, readComments, readMarker } from "./posts.mjs";
 import { scan } from "./scan.mjs";
 import { joinSettings } from "./settings.mjs";
 import { AGENT_REASONS, REASONS } from "./shapes.mjs";
@@ -131,15 +131,17 @@ test("posts can be built from the draft that the draft check gives back", () => 
   assert.deepEqual(posts.tasks.map(t => readMarker(t.body)), [{ kind: "task", key: "T1", load: LOAD }, { kind: "task", key: "T2", load: LOAD }]);
 });
 
+const WHERE = { task: 5, attempt: 2, round: 3 };
+
 // What needsYouComment adds around the text that was given.
 const HEAD = "**Factory** · Needs you: Costs money\n\n";
 const TAIL_START = "\n\nAnswer in a new comment. The task then starts again with your answer.\n\n<!-- factory ";
 const shown = ask => {
-  const comment = needsYouComment({ reason: "Costs money", ask });
+  const comment = needsYouComment({ ...WHERE, reason: "Costs money", ask });
   assert.ok(comment.startsWith(HEAD), "head");
   const end = comment.lastIndexOf(TAIL_START);
   assert.ok(end >= HEAD.length, "tail");
-  assert.deepEqual(readMarker(comment), { kind: "needs_you", reason: "Costs money" });
+  assert.deepEqual(readMarker(comment), { kind: "needs_you", reason: "Costs money", attempt: 2, round: 3 });
   return comment.slice(HEAD.length, end);
 };
 const TICK = "`";
@@ -267,14 +269,14 @@ test("hostile texts leave nothing that GitHub would act on, and the marker still
   const texts = makeTexts(2500, 20240229);
   assert.ok(texts.length >= 2000);
   for (const text of texts) {
-    const comment = needsYouComment({ reason: "Costs money", ask: text });
+    const comment = needsYouComment({ ...WHERE, reason: "Costs money", ask: text });
     const end = comment.lastIndexOf(TAIL_START);
     const middle = comment.slice(HEAD.length, end);
     for (const line of middle.split("\n")) {
       const left = strip(line).replace(/\u0001./gu, "");
       assert.ok(!DANGER.test(left), `${JSON.stringify(text)} -> ${JSON.stringify(line)}`);
     }
-    assert.deepEqual(readMarker(comment), { kind: "needs_you", reason: "Costs money" }, JSON.stringify(text));
+    assert.deepEqual(readMarker(comment), { kind: "needs_you", reason: "Costs money", attempt: 2, round: 3 }, JSON.stringify(text));
   }
 });
 
@@ -335,18 +337,20 @@ test("scan finds nothing in the finished text of a clean text", () => {
   }
 });
 
-const reasonOf = reason => AGENT_REASONS.includes(reason) ? { reason, ask: "Please decide" } : { reason };
+const reasonOf = reason => ({
+  ...WHERE, reason, ...(AGENT_REASONS.includes(reason) ? { ask: "Please decide" } : reason === "Ready for you to merge" ? { pullRequest: 9, notChecked: [] } : {})
+});
 
 test("a marker reads back for a task, a deliverable, every reason and an attempt", () => {
   const posts = issuePosts(make([task("T12")]), LOAD);
   assert.deepEqual(readMarker(posts.tasks[0].body), { kind: "task", key: "T12", load: LOAD });
   assert.deepEqual(readMarker(posts.deliverables[0].body), { kind: "deliverable", key: "D1", load: LOAD });
-  for (const reason of REASONS) assert.deepEqual(readMarker(needsYouComment(reasonOf(reason))), { kind: "needs_you", reason }, reason);
+  for (const reason of REASONS) assert.deepEqual(readMarker(needsYouComment(reasonOf(reason))), { kind: "needs_you", reason, attempt: 2, round: 3 }, reason);
   for (const attempt of [2, 3, 99]) assert.deepEqual(readMarker(attemptComment(attempt)), { kind: "attempt", attempt });
 });
 
 test("a marker reads back with Windows line ends and with text added below", () => {
-  const bodies = [issuePosts(make([task("T1")]), LOAD).tasks[0].body, needsYouComment({ reason: "Costs money", ask: "Pick one" }), attemptComment(2)];
+  const bodies = [issuePosts(make([task("T1")]), LOAD).tasks[0].body, needsYouComment({ ...WHERE, reason: "Costs money", ask: "Pick one" }), attemptComment(2)];
   for (const body of bodies) {
     const expected = readMarker(body);
     assert.ok(expected);
@@ -397,27 +401,62 @@ test("a marker is not read when it is missing, doubled, broken, unknown or not o
   assert.deepEqual(readMarker(raw(GOOD)), GOOD);
 });
 
+const TAG = '{"kind":"needs_you","reason":"Costs money","attempt":2,"round":3}';
+const BUTTONS = "**To accept it,** only merge the pull request. **To change something,** comment on the issue, not on the pull request. Any comment on the issue starts a new attempt, even \"looks good\".";
+const ANSWER = "Answer in a new comment. The task then starts again with your answer.";
+const HIDDEN_TEXT = "_hidden, may hold private details_";
+const SPLIT_CHOICES = "You have two choices:\n\n- **Split it:** cancel this task with `/factory:task 5 cancel`, and load the smaller ones as a new milestone with another title.\n- **Keep it whole:** answer \"build it as it is\" in a new comment. The task then starts again.";
+const ready = (reason, ...paragraphs) => [`**Factory** · Needs you: ${reason}`, ...paragraphs, `<!-- factory {"kind":"needs_you","reason":"${reason}","attempt":2,"round":3} -->`].join("\n\n");
+
 test("needsYouComment writes the first line, the ask, and the way to answer", () => {
-  assert.equal(needsYouComment({ reason: "Costs money", ask: "Pick a plan" }),
-    `**Factory** · Needs you: Costs money\n\nPick a plan\n\nAnswer in a new comment. The task then starts again with your answer.\n\n<!-- factory {"kind":"needs_you","reason":"Costs money"} -->`);
+  assert.equal(needsYouComment({ ...WHERE, reason: "Costs money", ask: "Pick a plan" }), ready("Costs money", "Pick a plan", ANSWER));
   for (const reason of REASONS) assert.ok(needsYouComment(reasonOf(reason)).startsWith(`**Factory** · Needs you: ${reason}\n\n`), reason);
-  assert.equal(needsYouComment({ reason: "Agents are stuck" }),
-    `**Factory** · Needs you: Agents are stuck\n\nThe agents could not finish this task. Look at the latest work and say how to go on.\n\nAnswer in a new comment. The task then starts again with your answer.\n\n<!-- factory {"kind":"needs_you","reason":"Agents are stuck"} -->`);
-  assert.equal(needsYouComment({ reason: "Ready for you to merge" }),
-    `**Factory** · Needs you: Ready for you to merge\n\nThe work passed every check and review. Merge its pull request.\n\n<!-- factory {"kind":"needs_you","reason":"Ready for you to merge"} -->`);
+  assert.equal(needsYouComment({ ...WHERE, reason: "Agents are stuck" }),
+    ready("Agents are stuck", "The agents could not finish this task. Look at the latest work and say how to go on.", ANSWER));
 });
 
-test("the two reasons from the program refuse an ask, and the others need one", () => {
-  for (const reason of ["Agents are stuck", "Ready for you to merge"]) {
-    for (const ask of ["Something", "", " ", null]) assert.throws(() => needsYouComment({ reason, ask }), TypeError, `${reason} ${ask}`);
-    assert.ok(needsYouComment({ reason }));
-    assert.ok(needsYouComment({ reason, ask: undefined }));
+test("a task that is too big says how to split it or keep it whole", () => {
+  const intro = "This task is bigger than planned. The Builder proposes to split it:";
+  assert.equal(needsYouComment({ ...WHERE, reason: "Costs money", split: "Part A, then part B" }), ready("Costs money", intro, "Part A, then part B", SPLIT_CHOICES));
+  assert.equal(needsYouComment({ ...WHERE, reason: "Costs money", split: "Part A", isHidden: true }),
+    ready("Costs money", intro, HIDDEN_TEXT, "You can read it on your computer, in `.ronkit/runs/5/`.", SPLIT_CHOICES));
+  assert.ok(!needsYouComment({ ...WHERE, reason: "Costs money", split: "SECRET", isHidden: true }).includes("SECRET"));
+});
+
+test("a hidden ask is replaced by the place to read it", () => {
+  assert.equal(needsYouComment({ ...WHERE, reason: "Costs money", ask: "Pick a plan", isHidden: true }),
+    ready("Costs money", HIDDEN_TEXT, "You can read it on your computer, in `.ronkit/runs/5/`.", ANSWER));
+  assert.ok(!needsYouComment({ ...WHERE, task: 12, reason: "Costs money", ask: "SECRET", isHidden: true }).includes("SECRET"));
+  assert.ok(needsYouComment({ ...WHERE, task: 12, reason: "Costs money", ask: "x", isHidden: true }).includes("`.ronkit/runs/12/`"));
+});
+
+test("ready to merge names the pull request, with and without agents that were not checked", () => {
+  const first = "Pull request #9 passed the checks and every review that was done. Its report card shows what each agent said.";
+  assert.equal(needsYouComment({ ...WHERE, reason: "Ready for you to merge", pullRequest: 9, notChecked: [] }), ready("Ready for you to merge", first, BUTTONS));
+  assert.equal(needsYouComment({ ...WHERE, reason: "Ready for you to merge", pullRequest: 9, notChecked: ["ui", "qa"] }),
+    ready("Ready for you to merge", first, "**Not checked,** because these agents do not exist yet: UI reviewer, QA.", BUTTONS));
+});
+
+test("every kind refuses fields that are wrong or missing", () => {
+  const bad = (about, name) => assert.throws(() => needsYouComment(about), TypeError, name);
+  const question = { ...WHERE, reason: "Costs money" }, merge = { ...WHERE, reason: "Ready for you to merge", pullRequest: 9, notChecked: [] };
+  for (const [name, over] of Object.entries({ task: 0, attempt: 0, round: 0, "task text": "5", "attempt fraction": 1.5, "round missing": undefined, "task missing": undefined }))
+    for (const base of [{ ...question, ask: "x" }, { ...question, split: "x" }, { ...WHERE, reason: "Agents are stuck" }, merge]) {
+      const field = name.split(" ")[0];
+      bad({ ...base, [field]: over }, `${name} ${base.reason}`);
+    }
+  for (const ask of [undefined, null, "", " \n", 12, ["x"]]) bad({ ...question, ask }, `ask ${ask}`);
+  for (const split of [null, "", " ", 12, ["x"]]) bad({ ...question, split }, `split ${split}`);
+  bad({ ...question, ask: "x", split: "y" }, "ask and split");
+  for (const extra of [{ ask: "x" }, { split: "x" }]) {
+    bad({ ...WHERE, reason: "Agents are stuck", ...extra }, "stuck");
+    bad({ ...merge, ...extra }, "merge");
   }
-  for (const reason of AGENT_REASONS) {
-    for (const ask of [undefined, null, "", "  \n ", 12, ["x"]]) assert.throws(() => needsYouComment({ reason, ask }), TypeError, `${reason} ${ask}`);
-    assert.ok(needsYouComment({ reason, ask: "Please decide" }));
-  }
-  for (const reason of ["Because", "", undefined, "costs money", "constructor"]) assert.throws(() => needsYouComment({ reason, ask: "x" }), TypeError, String(reason));
+  for (const pullRequest of [undefined, null, 0, -1, 1.5, "9", NaN, 2 ** 53]) bad({ ...merge, pullRequest }, `pull request ${pullRequest}`);
+  for (const notChecked of [undefined, null, "ui", ["gold"], ["ui", "toString"], [1], { 0: "ui" }]) bad({ ...merge, notChecked }, `notChecked ${JSON.stringify(notChecked)}`);
+  bad({ ...WHERE, ask: "x" }, "no reason");
+  for (const reason of ["Because", "", undefined, "costs money", "constructor"]) bad({ ...WHERE, reason, ask: "x" }, String(reason));
+  assert.throws(() => needsYouComment(), TypeError);
 });
 
 test("attemptComment writes the line and refuses a first attempt or a number that is not whole", () => {
@@ -427,8 +466,8 @@ test("attemptComment writes the line and refuses a first attempt or a number tha
 
 // A comment as GitHub gives it: `mine` is true when the signed-in person wrote it.
 const c = (body, mine = true) => ({ body, viewerDidAuthor: mine });
-const ASK = needsYouComment({ reason: "Costs money", ask: "Pick a plan" });
-const OLD_ASK = needsYouComment({ reason: "Cannot be undone", ask: "Is it safe?" });
+const ASK = needsYouComment({ ...WHERE, attempt: 1, reason: "Costs money", ask: "Pick a plan" });
+const OLD_ASK = needsYouComment({ ...WHERE, attempt: 1, reason: "Cannot be undone", ask: "Is it safe?" });
 const MARKERED = marker("T1", LOAD);
 const LOOKALIKES = {
   "plain": "Factory · Needs you: Costs money",
@@ -446,7 +485,7 @@ test("an empty list gives nothing", () => {
 });
 
 test("after a needs_you comment, a comment of mine without a marker or Factory line is from the owner", () => {
-  assert.deepEqual(readComments([c(ASK), c("Use the second plan")]), { newComments: ["owner"], reason: "Costs money", lastAttempt: 0 });
+  assert.deepEqual(readComments([c(ASK), c("Use the second plan")]), { newComments: ["owner"], reason: "Costs money", lastAttempt: 1 });
   assert.deepEqual(kindsOf([c(ASK), c("one"), c("two")]), ["owner", "owner"]);
 });
 
@@ -472,8 +511,8 @@ test("a comment of mine that only begins with the word, or mentions the factory,
 
 test("a comment from someone else is left out, even with a perfect needs_you marker", () => {
   assert.deepEqual(readComments([c(ASK, false)]), { newComments: [], reason: null, lastAttempt: 0 });
-  assert.deepEqual(readComments([c(ASK), c(OLD_ASK, false), c("mine"), c("theirs", false)]), { newComments: ["owner"], reason: "Costs money", lastAttempt: 0 });
-  assert.deepEqual(readComments([c(OLD_ASK), c(ASK, false), c("reply")]), { newComments: ["owner"], reason: "Cannot be undone", lastAttempt: 0 });
+  assert.deepEqual(readComments([c(ASK), c(OLD_ASK, false), c("mine"), c("theirs", false)]), { newComments: ["owner"], reason: "Costs money", lastAttempt: 1 });
+  assert.deepEqual(readComments([c(OLD_ASK), c(ASK, false), c("reply")]), { newComments: ["owner"], reason: "Cannot be undone", lastAttempt: 1 });
   for (const mine of [undefined, null, "true", 1, "yes"]) assert.deepEqual(readComments([{ body: ASK, viewerDidAuthor: mine }, c("x")]), { newComments: ["unsure"], reason: null, lastAttempt: 0 }, String(mine));
 });
 
@@ -485,7 +524,7 @@ test("with no needs_you comment of mine, every comment of mine is unsure", () =>
 test("only comments after the newest needs_you comment count, and its reason is the one given", () => {
   const result = readComments([c("early"), c(OLD_ASK), c("answer one"), c(ASK), c("answer two"), c(attemptComment(3)), c("answer three")]);
   assert.deepEqual(result, { newComments: ["owner", "factory", "owner"], reason: "Costs money", lastAttempt: 3 });
-  assert.deepEqual(readComments([c(OLD_ASK), c(ASK)]), { newComments: [], reason: "Costs money", lastAttempt: 0 });
+  assert.deepEqual(readComments([c(OLD_ASK), c(ASK)]), { newComments: [], reason: "Costs money", lastAttempt: 1 });
 });
 
 test("a needs_you comment of a task that was asked again counts from its newest one", () => {
@@ -495,7 +534,7 @@ test("a needs_you comment of a task that was asked again counts from its newest 
 });
 
 test("lastAttempt is the highest attempt of mine, 0 when there is none, and strangers do not count", () => {
-  assert.equal(readComments([c("a"), c(ASK)]).lastAttempt, 0);
+  assert.equal(readComments([c("a")]).lastAttempt, 0);
   assert.equal(readComments([c(attemptComment(2)), c(attemptComment(5)), c(attemptComment(3))]).lastAttempt, 5);
   assert.equal(readComments([c(attemptComment(4)), c(attemptComment(9), false)]).lastAttempt, 4);
   assert.equal(readComments([c(attemptComment(9), false)]).lastAttempt, 0);
@@ -503,9 +542,133 @@ test("lastAttempt is the highest attempt of mine, 0 when there is none, and stra
   assert.equal(readComments([c(attemptComment(8).replaceAll("\n", "\n> ").replace(/^/, "> "))]).lastAttempt, 0);
 });
 
+test("a needs_you comment also counts for lastAttempt, with its own attempt", () => {
+  const asked = attempt => needsYouComment({ task: 5, attempt, round: 1, reason: "Costs money", ask: "Pick a plan" });
+  assert.equal(readComments([c(asked(4))]).lastAttempt, 4);
+  assert.equal(readComments([c(asked(2)), c("answer"), c(attemptComment(3))]).lastAttempt, 3);
+  assert.equal(readComments([c(asked(5)), c("answer"), c(attemptComment(3))]).lastAttempt, 5);
+  assert.equal(readComments([c(asked(5), false)]).lastAttempt, 0);
+  assert.equal(readComments([c(asked(2)), c(asked(4)), c("answer")]).lastAttempt, 4);
+  assert.deepEqual(readComments([c(asked(4)), c("answer")]), { newComments: ["owner"], reason: "Costs money", lastAttempt: 4 });
+});
+
 test("readComments does not change the list that it is given", () => {
   const comments = freeze([c(ASK), c("answer"), c(attemptComment(2), false)]);
   const copy = structuredClone(comments);
   readComments(comments);
   assert.deepEqual(comments, copy);
+});
+
+const BUTTONS_LINE = "**To accept it,** only merge the pull request. **To change something,** comment on the issue, not on the pull request. Any comment on the issue starts a new attempt, even \"looks good\".";
+
+test("pullRequestPost keeps the title and the approved text, and has exactly one marker", () => {
+  const approved = "### What\n\nAdd the form\n\n### Done when\n\n- it works";
+  const issue = { number: 4, title: "Add the form", body: `${approved}\n\n${marker("T1", LOAD)}` };
+  assert.deepEqual(pullRequestPost(issue, 8), {
+    title: "Add the form",
+    body: [
+      "**Factory** · The work for #4",
+      "It is still being reviewed. When it is ready to merge, #4 says so, and the report card is added here.",
+      BUTTONS_LINE, "---", approved, '<!-- factory {"kind":"pull_request","task":4,"use":8} -->'
+    ].join("\n\n")
+  });
+  const { body } = pullRequestPost(issue, 8);
+  assert.equal(body.match(/<!-- factory/g).length, 1);
+  assert.deepEqual(readMarker(body), { kind: "pull_request", task: 4, use: 8 });
+});
+
+test("pullRequestPost removes every marker of the issue, also when there are several or Windows line ends", () => {
+  const body = `${marker("T1", LOAD)}\ntext\n${marker("T2", LOAD)}\r\n`;
+  const post = pullRequestPost({ number: 4, title: "x", body }, 8);
+  assert.equal(post.body.match(/<!-- factory/g).length, 1);
+  assert.deepEqual(readMarker(post.body), { kind: "pull_request", task: 4, use: 8 });
+  assert.ok(post.body.includes("text"));
+});
+
+test("pullRequestPost points to the issue when the approved text would make the body too long", () => {
+  const long = (n) => ({ number: 4, title: "x", body: `${"a".repeat(n)}\n\n${marker("T1", LOAD)}` });
+  const rest = pullRequestPost(long(0), 8).body.length;
+  const fits = LONGEST_BODY - rest;
+  const exact = pullRequestPost(long(fits), 8);
+  assert.equal(exact.body.length, LONGEST_BODY);
+  assert.ok(exact.body.includes("a".repeat(fits)));
+  const over = pullRequestPost(long(fits + 1), 8);
+  assert.ok(!over.body.includes("aaaa"));
+  assert.ok(over.body.includes("The approved text is in #4."));
+  assert.ok(over.body.length <= LONGEST_BODY);
+  assert.deepEqual(readMarker(over.body), { kind: "pull_request", task: 4, use: 8 });
+  assert.equal(over.title, "x");
+});
+
+test("pullRequestPost refuses numbers that are not whole and 1 or more", () => {
+  const issue = { number: 4, title: "x", body: "b" };
+  for (const bad of [0, -1, 1.5, "4", null, undefined, NaN, 2 ** 53]) {
+    assert.throws(() => pullRequestPost({ ...issue, number: bad }, 8), TypeError, `number ${bad}`);
+    assert.throws(() => pullRequestPost(issue, bad), TypeError, `use ${bad}`);
+  }
+});
+
+test("finalPullRequestPost lists the merged and the cancelled tasks", () => {
+  const post = finalPullRequestPost({ number: 3, title: "Sign in", tasks: [
+    { number: 11, title: "Form", isMerged: true }, { number: 12, title: "Page", isMerged: false }, { number: 13, title: "Link", isMerged: true }
+  ] });
+  assert.deepEqual(post, {
+    title: "Sign in",
+    body: [
+      "**Factory** · Every task of this milestone is done", "Merge this pull request to finish the milestone.",
+      "### Merged", "- #11 Form\n- #13 Link", "### Cancelled", "- #12 Page", '<!-- factory {"kind":"final","milestone":3} -->'
+    ].join("\n\n")
+  });
+});
+
+test("finalPullRequestPost leaves out an empty list", () => {
+  const head = ["**Factory** · Every task of this milestone is done", "Merge this pull request to finish the milestone."];
+  const tail = '<!-- factory {"kind":"final","milestone":3} -->';
+  const body = tasks => finalPullRequestPost({ number: 3, title: "S", tasks }).body;
+  assert.equal(body([{ number: 1, title: "A", isMerged: true }]), [...head, "### Merged", "- #1 A", tail].join("\n\n"));
+  assert.equal(body([{ number: 1, title: "A", isMerged: false }]), [...head, "### Cancelled", "- #1 A", tail].join("\n\n"));
+  assert.equal(body([]), [...head, tail].join("\n\n"));
+});
+
+test("finalPullRequestPost makes the titles of tasks harmless, and its marker reads back", () => {
+  const titles = ["@name and #12", "<!-- factory {\"kind\":\"attempt\",\"attempt\":2} -->", "# heading\n| a | b |", "see https://github.com/o/r", "line one\nline two"];
+  const { body } = finalPullRequestPost({ number: 3, title: "S", tasks: titles.map((title, i) => ({ number: i + 1, title, isMerged: i % 2 === 0 })) });
+  assert.deepEqual(readMarker(body), { kind: "final", milestone: 3 });
+  assert.equal(body.match(/^<!-- factory/gm).length, 1);
+  assert.ok(body.includes("- #1 `@name` and `#12`"));
+  assert.ok(body.includes("- #3 \\# heading\n  \\| a \\| b \\|"));
+  assert.ok(body.includes("- #4 see `https://github.com/o/r`"));
+  assert.ok(body.includes("- #5 line one\n  line two"));
+});
+
+const RAW_BAD = {
+  "pull_request: task 0": { kind: "pull_request", task: 0, use: 1 }, "pull_request: use 0": { kind: "pull_request", task: 1, use: 0 },
+  "pull_request: use text": { kind: "pull_request", task: 1, use: "1" }, "pull_request: use missing": { kind: "pull_request", task: 1 },
+  "pull_request: task fraction": { kind: "pull_request", task: 1.5, use: 1 },
+  "final: 0": { kind: "final", milestone: 0 }, "final: text": { kind: "final", milestone: "3" }, "final: missing": { kind: "final" }, "final: negative": { kind: "final", milestone: -1 },
+  "card: part above parts": { kind: "card", task: 1, part: 3, parts: 2 }, "card: part 0": { kind: "card", task: 1, part: 0, parts: 2 },
+  "card: parts 0": { kind: "card", task: 1, part: 1, parts: 0 }, "card: task 0": { kind: "card", task: 0, part: 1, parts: 1 },
+  "card: part text": { kind: "card", task: 1, part: "1", parts: 2 }, "card: parts text": { kind: "card", task: 1, part: 1, parts: "2" },
+  "card: task text": { kind: "card", task: "1", part: 1, parts: 1 }, "card: part missing": { kind: "card", task: 1, parts: 2 }, "card: parts missing": { kind: "card", task: 1, part: 1 },
+  "card: fraction": { kind: "card", task: 1, part: 1.5, parts: 2 },
+  "needs_you: attempt missing": { kind: "needs_you", reason: "Costs money", round: 1 }, "needs_you: round missing": { kind: "needs_you", reason: "Costs money", attempt: 1 },
+  "needs_you: attempt 0": { kind: "needs_you", reason: "Costs money", attempt: 0, round: 1 }, "needs_you: round 0": { kind: "needs_you", reason: "Costs money", attempt: 1, round: 0 },
+  "needs_you: attempt text": { kind: "needs_you", reason: "Costs money", attempt: "1", round: 1 }, "needs_you: round text": { kind: "needs_you", reason: "Costs money", attempt: 1, round: "1" },
+  "needs_you: no reason": { kind: "needs_you", attempt: 1, round: 1 }
+};
+
+test("each new marker reads back, and bad values of each are refused", () => {
+  assert.deepEqual(readMarker(raw({ kind: "pull_request", task: 4, use: 8 })), { kind: "pull_request", task: 4, use: 8 });
+  assert.deepEqual(readMarker(raw({ kind: "final", milestone: 3 })), { kind: "final", milestone: 3 });
+  for (const [part, parts] of [[1, 1], [1, 2], [2, 2], [7, 9]]) {
+    const data = { kind: "card", task: 5, part, parts };
+    assert.deepEqual(readMarker(raw(data)), data);
+  }
+  assert.deepEqual(readMarker(raw({ kind: "needs_you", reason: "Costs money", attempt: 3, round: 1 })), { kind: "needs_you", reason: "Costs money", attempt: 3, round: 1 });
+  for (const [name, data] of Object.entries(RAW_BAD)) assert.equal(readMarker(raw(data)), null, name);
+});
+
+test("the posts of the program read back with their own marker", () => {
+  assert.deepEqual(readMarker(pullRequestPost({ number: 4, title: "x", body: "b" }, 8).body), { kind: "pull_request", task: 4, use: 8 });
+  assert.deepEqual(readMarker(finalPullRequestPost({ number: 3, title: "x", tasks: [] }).body), { kind: "final", milestone: 3 });
 });
