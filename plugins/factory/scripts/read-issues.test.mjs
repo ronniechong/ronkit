@@ -98,7 +98,10 @@ const want = (number, over = {}) => ({
   number, ...LOOKS, wave: 1, blockedBy: [], status: "Ready", stopped: false, reason: null, inMilestoneBranch: false, pullRequest: null,
   lastAttempt: 0, newComments: [], ...over
 });
-const ask = reason => needsYouComment({ reason, ...(["Agents are stuck", "Ready for you to merge"].includes(reason) ? {} : { ask: "Please decide" }) });
+const ask = (reason, attempt = 1) => needsYouComment({
+  task: 11, attempt, round: 1, reason,
+  ...(reason === "Agents are stuck" ? {} : reason === "Ready for you to merge" ? { pullRequest: 5, notChecked: [] } : { ask: "Please decide" })
+});
 
 describe("every status", () => {
   const FIXED = ask("Ready for you to merge");
@@ -172,6 +175,13 @@ describe("last attempt", () => {
     assert.equal(attempts("Building", [mine(attemptComment(2)), mine(attemptComment(4)), mine(attemptComment(3))]), 4);
     assert.equal(attempts("Ready", [mine(attemptComment(3))]), 3);
     assert.equal(attempts("Needs you", [mine(ask("Costs money")), mine(attemptComment(2))]), 2);
+  });
+  test("a needs-you comment counts with its own attempt", () => {
+    assert.equal(attempts("Needs you", [mine(ask("Costs money", 4))]), 4);
+    assert.equal(attempts("Ready", [mine(ask("Costs money", 3)), mine("ok")]), 3);
+    assert.equal(attempts("Needs you", [mine(attemptComment(5)), mine(ask("Costs money", 2))]), 5);
+    assert.equal(attempts("Needs you", [mine(attemptComment(2)), mine(ask("Costs money", 6))]), 6);
+    assert.equal(attempts("Building", [other(ask("Costs money", 7))]), 1);
   });
   test("an attempt comment from someone else does not count", () => assert.equal(attempts("Building", [other(attemptComment(5))]), 1));
 });

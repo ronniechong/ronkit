@@ -14,7 +14,7 @@ const MILESTONE = inRepo(", $number: Int!", `milestone(number: $number) { title 
 const ALL_COMMENTS = inRepo(", $number: Int!", `issue(number: $number) { comments(first: 100, after: $after) { ${PAGE} ${COMMENTS} } }`);
 
 const KINDS = { type: TYPES, size: SIZES, risk: RISKS };
-// No comment announces the first attempt, but these have used it. So has a task that needed the owner before.
+// No comment announces the first attempt, but these have used it.
 const HAS_STARTED = ["Building", "Review", "Needs you", "Done"];
 
 const numbers = issues => issues.map(({ number }) => `#${number}`).join(", ");
@@ -79,7 +79,7 @@ function readTask(issue, tasks) {
     task: {
       number: issue.number, ...kinds, blockedBy: issue.blockedBy.filter(isTask).map(b => b.number), status, stopped,
       reason: status === "Needs you" ? reason : null, inMilestoneBranch: false, pullRequest: null,
-      lastAttempt: Math.max(lastAttempt, reason || HAS_STARTED.includes(status) ? 1 : 0), newComments
+      lastAttempt: Math.max(lastAttempt, HAS_STARTED.includes(status) ? 1 : 0), newComments
     },
     problems: [
       ...(problem ? [problem] : []), ...problems,

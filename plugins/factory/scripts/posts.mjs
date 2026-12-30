@@ -4,7 +4,7 @@
 
 import { REASONS } from "./shapes.mjs";
 
-const LONGEST_BODY = 65536; // GitHub refuses more.
+export const LONGEST_BODY = 65536; // GitHub refuses more.
 
 const fence = code => {
   const longest = Math.max(0, ...[...code.matchAll(/`+/g)].map(m => m[0].length));
@@ -52,16 +52,16 @@ function harmlessLine(line) {
 }
 
 // Line by line, so that nothing opened on one line can reach the next. Characters that hide or reorder text are dropped.
-const harmless = text => text.toWellFormed().replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ")
+export const harmless = text => text.toWellFormed().replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ")
   .replace(/(?!\n)\p{Cc}|[\u202A-\u202E\u2066-\u2069]/gu, "")
   .split("\n").map(line => harmlessLine(line.trim())).join("\n").trim().replace(/\n{3,}/g, "\n\n");
 
-const item = text => `- ${text.replace(/\n(?=.)/g, "\n  ")}`;
+export const item = text => `- ${text.replace(/\n(?=.)/g, "\n  ")}`;
 const listed = texts => texts.map(text => item(harmless(text))).join("\n");
 const section = (name, text) => text ? [`### ${name}`, text] : [];
 
 const markerOf = data => `<!-- factory ${JSON.stringify(data)} -->`;
-const joined = (parts, data) => [...parts, markerOf(data)].join("\n\n");
+export const joined = (parts, data) => [...parts, markerOf(data)].join("\n\n");
 
 const taskBody = ({ key, about, doneWhen, proveIt, files, follow, decisions, notIncluded }, load) => joined([
   ...section("What", harmless(about)),
@@ -90,21 +90,59 @@ export function issuePosts(draft, load) {
   return problems.length ? { problems } : posts;
 }
 
-const FIXED_ASKS = {
-  "Agents are stuck": "The agents could not finish this task. Look at the latest work and say how to go on.",
-  "Ready for you to merge": "The work passed every check and review. Merge its pull request."
-};
+// Shown in place of a text that the scan or the reader stopped. The owner can read the text on this computer.
+export const HIDDEN = "_hidden, may hold private details_";
+export const placeOfHidden = task => `\`.ronkit/runs/${task}/\``;
 
-// `ask` says what the owner should do. The reasons that the program itself gives have a fixed text instead.
-export function needsYouComment({ reason, ask }) {
+const NAMES = {
+  builder: "Builder", security_quick: "Security quick pass", security: "Security", code: "Code reviewer", ui: "UI reviewer", qa: "QA", gatekeeper: "Gatekeeper"
+};
+export const nameOfRole = role => NAMES[role];
+
+export const HOW_TO_ACCEPT = "**To accept it,** only merge the pull request. **To change something,** comment on the issue, not on the pull request. Any comment on the issue starts a new attempt, even \"looks good\".";
+const ANSWER_HERE = "Answer in a new comment. The task then starts again with your answer.";
+const count = value => Number.isSafeInteger(value) && value >= 1;
+const isText = value => typeof value === "string" && value.trim() !== "";
+
+// Each gives the paragraphs that say what the owner can do, and which fields it needs.
+const ASKS = {
+  question: { needs: ({ ask }) => isText(ask), says: ({ task, ask, isHidden }) => [...shownText(task, ask, isHidden), ANSWER_HERE] },
+  tooBig: {
+    needs: ({ split }) => isText(split),
+    says: ({ task, split, isHidden }) => [
+      "This task is bigger than planned. The Builder proposes to split it:", ...shownText(task, split, isHidden),
+      `You have two choices:\n\n${[
+        `**Split it:** cancel this task with \`/factory:task ${task} cancel\`, and load the smaller ones as a new milestone with another title.`,
+        "**Keep it whole:** answer \"build it as it is\" in a new comment. The task then starts again."
+      ].map(item).join("\n")}`
+    ]
+  },
+  stuck: { needs: () => true, says: () => ["The agents could not finish this task. Look at the latest work and say how to go on.", ANSWER_HERE] },
+  toMerge: {
+    needs: ({ pullRequest, notChecked }) => count(pullRequest) && Array.isArray(notChecked) && notChecked.every(role => Object.hasOwn(NAMES, role)),
+    says: ({ pullRequest, notChecked }) => [
+      `Pull request #${pullRequest} passed the checks and every review that was done. Its report card shows what each agent said.`,
+      ...(notChecked.length ? [`**Not checked,** because these agents do not exist yet: ${notChecked.map(nameOfRole).join(", ")}.`] : []),
+      HOW_TO_ACCEPT
+    ]
+  }
+};
+const shownText = (task, text, isHidden) => isHidden ? [HIDDEN, `You can read it on your computer, in ${placeOfHidden(task)}.`] : [harmless(text)];
+
+// `about`: { task, attempt, round, reason }, and what belongs to the reason:
+//   ask                       what the owner should do, from an agent
+//   split                     instead of `ask`, when the task is too big: the split that the Builder proposes
+//   isHidden                  true when `ask` or `split` may not be shown
+//   pullRequest, notChecked   when it is ready to merge: its number, and the roles that nobody did
+export function needsYouComment(about) {
+  const { task, attempt, round, reason } = about;
   if (!REASONS.includes(reason)) throw new TypeError("a known reason is needed");
-  const fixed = FIXED_ASKS[reason];
-  if (fixed ? ask !== undefined : typeof ask !== "string" || !ask.trim()) throw new TypeError("ask is needed, but only for a reason from an agent");
-  return joined([
-    `**Factory** · Needs you: ${reason}`,
-    fixed ?? harmless(ask),
-    ...(reason === "Ready for you to merge" ? [] : ["Answer in a new comment. The task then starts again with your answer."])
-  ], { kind: "needs_you", reason });
+  if (![task, attempt, round].every(count)) throw new TypeError("the task, attempt and round are needed");
+  const kind = reason === "Agents are stuck" ? "stuck" : reason === "Ready for you to merge" ? "toMerge" : about.split === undefined ? "question" : "tooBig";
+  const isAgents = kind === "question" || kind === "tooBig";
+  if (!ASKS[kind].needs(about) || (!isAgents && (about.ask !== undefined || about.split !== undefined)) || (kind === "tooBig" && about.ask !== undefined))
+    throw new TypeError("this reason needs other fields");
+  return joined([`**Factory** · Needs you: ${reason}`, ...ASKS[kind].says(about)], { kind: "needs_you", reason, attempt, round });
 }
 
 export function attemptComment(attempt) {
@@ -112,11 +150,42 @@ export function attemptComment(attempt) {
   return joined([`**Factory** · Attempt ${attempt} has started`], { kind: "attempt", attempt });
 }
 
+// `issue`: { number, title, body } of the task, as the owner approved it. `use` is the number in the name of its branch.
+export function pullRequestPost({ number, title, body }, use) {
+  if (![number, use].every(count)) throw new TypeError("the issue and the number of the branch are needed");
+  const post = approved => ({
+    title,
+    body: joined([
+      `**Factory** · The work for #${number}`,
+      `It is still being reviewed. When it is ready to merge, #${number} says so, and the report card is added here.`,
+      HOW_TO_ACCEPT, "---", approved
+    ], { kind: "pull_request", task: number, use })
+  });
+  const full = post(body.replace(MARKER, "").trim());
+  return full.body.length > LONGEST_BODY ? post(`The approved text is in #${number}.`) : full;
+}
+
+// The one into the main branch, when every task of the milestone is done. `tasks`: { number, title, isMerged } of each.
+export function finalPullRequestPost({ number, title, tasks }) {
+  const list = wanted => tasks.filter(t => t.isMerged === wanted).map(t => item(`#${t.number} ${harmless(t.title)}`)).join("\n");
+  return {
+    title,
+    body: joined([
+      "**Factory** · Every task of this milestone is done", "Merge this pull request to finish the milestone.",
+      ...section("Merged", list(true)), ...section("Cancelled", list(false))
+    ], { kind: "final", milestone: number })
+  };
+}
+
+const MARKER = /^<!-- factory (\{.*\}) -->$/gm;
 const MARKERS = {
   task: ({ key, load }) => /^T[1-9]\d{0,2}$/.test(key) && isLoad(load),
   deliverable: ({ key, load }) => /^D[1-9]\d{0,2}$/.test(key) && isLoad(load),
-  needs_you: ({ reason }) => REASONS.includes(reason),
-  attempt: ({ attempt }) => Number.isSafeInteger(attempt) && attempt >= 2
+  needs_you: ({ reason, attempt, round }) => REASONS.includes(reason) && count(attempt) && count(round),
+  attempt: ({ attempt }) => Number.isSafeInteger(attempt) && attempt >= 2,
+  pull_request: ({ task, use }) => count(task) && count(use),
+  final: ({ milestone }) => count(milestone),
+  card: ({ task, part, parts }) => [task, part, parts].every(count) && part <= parts
 };
 
 const parse = json => {
@@ -130,7 +199,7 @@ const parse = json => {
 // The marker's data, or null when there is no good one, or more than one. It may stand on any line of its own,
 // because a person can add text below it on GitHub, which also changes the line ends.
 export function readMarker(body) {
-  const found = [...body.matchAll(/^<!-- factory (\{.*\}) -->$/gm)];
+  const found = [...body.matchAll(MARKER)];
   const data = found.length === 1 ? parse(found[0][1]) : null;
   return data && Object.hasOwn(MARKERS, data.kind) && MARKERS[data.kind](data) ? data : null;
 }
@@ -149,6 +218,6 @@ export function readComments(comments) {
   return {
     newComments: own.slice(asked + 1).map(sender),
     reason: own[asked]?.marker.reason ?? null,
-    lastAttempt: Math.max(0, ...own.map(({ marker }) => marker?.kind === "attempt" ? marker.attempt : 0))
+    lastAttempt: Math.max(0, ...own.map(({ marker }) => ["attempt", "needs_you"].includes(marker?.kind) ? marker.attempt : 0))
   };
 }
