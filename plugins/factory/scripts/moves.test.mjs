@@ -6,12 +6,12 @@ import { checkTask } from "./shapes.mjs";
 const SHA = "a1b2c3d4e5".repeat(4);
 const PII = "jo@example.com";
 const SETTINGS = {
-  review: { maxRounds: 2, maxCheckFixes: 3, lastTry: true }, limits: { parallel: 1, pauseAtNeedsYou: 3 },
+  review: { maxRounds: 2, maxCheckFixes: 3, lastTry: true }, limits: { parallel: 1, tasksPerRun: 0, pauseAtNeedsYou: 3 },
   merge: { auto: true }, commands: { test: "npm test" }
 };
 const SENDERS = {
   approve: ["owner"], answered: ["owner"], stop: ["owner"], resume: ["owner"], retry: ["owner"], cancel: ["owner"],
-  start: ["program"], review_passed: ["program"], review_failed: ["program"], agent_failed: ["program"], breaker_tripped: ["program"],
+  start: ["program"], review_passed: ["program"], review_failed: ["program"], agent_failed: ["program"], push_stopped: ["program"], breaker_tripped: ["program"],
   checks_passed: ["script"], checks_failed: ["script"], merge_blocked: ["script"], merge_done: ["script"],
   owner_merged: ["script"], verify_passed: ["script"], verify_failed: ["script"],
   built: ["builder"], too_big: ["builder"], gate_safe: ["gatekeeper"], gate_not_yet: ["gatekeeper"], ask: ["builder", "gatekeeper"]
@@ -32,7 +32,7 @@ const [AGENT_BUILD, AGENT_REVIEW] = [["Building", ["build", "fix"]], ["Review", 
 const ALLOWED = [
   ["approve", "Backlog", ["waiting"], "Ready/waiting"], ["start", "Ready", ["waiting"], "Building/build"],
   ["built", "Building", ["build", "fix"], "Building/check"], ["checks_passed", "Building", ["check"], "Review/review"],
-  ["checks_failed", "Building", ["check"], "Building/fix"], ["review_passed", "Review", ["review"], "Review/gate"],
+  ["checks_failed", "Building", ["check"], "Building/fix"], ["push_stopped", "Building", ["check"], "Needs you/question", { reason: "Weakens a protection" }], ["review_passed", "Review", ["review"], "Review/gate"],
   ["review_failed", "Review", ["review"], "Building/fix"], ["gate_safe", "Review", ["gate"], "Review/merge"],
   ["gate_not_yet", "Review", ["gate"], "Building/fix"], ["merge_blocked", "Review", ["merge"], "Building/fix"],
   ["merge_done", "Review", ["merge"], "Review/verify"], ["verify_passed", "Review", ["verify"], "Done/merged"],
@@ -64,7 +64,8 @@ const task = (status, step, more = {}) => ({
 const other = (number, status, step, more) => task(status, step, { number, blockedBy: [], ...more });
 const dependent = (number, blockedBy, status = "Ready", step = "waiting") => other(number, status, step, { blockedBy });
 const settings = (over = {}) => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, { ...v, ...over[k] }]));
-const world = (tasks, over, paused = false) => ({ tasks: [other(2, "Done", "merged"), ...tasks], settings: settings(over), paused });
+const world = (tasks, over, paused = false, run = {}) =>
+  ({ tasks: [other(2, "Done", "merged"), ...tasks], settings: settings(over), paused, stopped: null, scope: null, begun: [], ...run });
 const ev = (name, more) => ({ task: 3, name, by: SENDERS[name][0], ...INPUTS[name], ...more });
 const caseEvent = c => ev(c.name, { ...(c.by && { by: c.by }), ...c.input });
 const caseState = (c, more) => world([task(c.status, c.step, { ...c.task, ...more })]);
@@ -292,6 +293,18 @@ test("a task starts only when the run is exactly not paused", () => {
   const run = paused => ({ ...world([task("Ready", "waiting")]), paused });
   ok(run(false), ev("start"));
   for (const paused of [true, undefined, null, "false", 0, "", {}]) no(run(paused), ev("start"));
+});
+
+test("a task starts only when the run is going, the task is in scope and the limit leaves room", () => {
+  const run = (over, state, ...more) => world([task("Ready", "waiting"), ...more], over, false, state);
+  for (const stopped of ["after_step", "now"]) no(run({}, { stopped }), ev("start"), "stopped");
+  ok(run({}, { scope: [3, 4] }), ev("start"));
+  no(run({}, { scope: [4] }), ev("start"), "not part");
+  const limit = { limits: { parallel: 9, tasksPerRun: 2 } };
+  ok(run(limit, { begun: [7] }), ev("start"));
+  no(run(limit, { begun: [7, 8] }), ev("start"), "as many");
+  ok(run({ limits: { parallel: 9, tasksPerRun: 0 } }, { begun: [7, 8, 9] }), ev("start"));
+  ok(run(limit, { begun: [3, 8], scope: [4] }), ev("start"));
 });
 
 test("a stopped task refuses results except in merge, verify and an owner merge", () => {
