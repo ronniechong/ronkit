@@ -36,9 +36,11 @@ test("whole milestones always stop, and nothing unsafe merges", t => {
     "bad answer", "refused", "report repeated", "agent restarted", "agent failed twice", "asked", "too big",
     "last try", "rounds used up", "check fixes used up", "out of agents", "same checks failed", "must fix still open", "fix changed nothing",
     "quick pass brought in full Security", "must fix made a suggestion",
+    "push stopped", "merge undecided", "agent over time", "run stopped after the step", "run stopped at once", "carried on in a new run",
     "owner: approve", "owner: answered", "owner: stop", "owner: resume", "owner: retry", "owner: cancel",
     "recovery: data lost", "recovery: found in the branch", "recovery: owner answered",
-    "ended: needs_you", "ended: stopped", "ended: blocked", "ended: run_paused", "ended: too_many_need_you"
+    "ended: needs_you", "ended: stopped", "ended: blocked", "ended: run_paused", "ended: too_many_need_you",
+    "ended: run_stopped", "ended: not_in_scope", "ended: task_limit", "ended: merge_undecided"
   ];
   assert.deepEqual(mustHappen.filter(what => !seen[what]), [], "these never happened, so they were not tested");
 });

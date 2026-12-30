@@ -32,12 +32,16 @@ const addReasons = (task, reasons) => {
   return { ...task, findings: [...task.findings, ...added] };
 };
 
-const startProblems = (task, event, { tasks, settings: { limits }, paused }) => {
+const startProblems = (task, event, { tasks, settings: { limits }, paused, stopped, scope, begun }) => {
   const merged = tasks.filter(t => t.step === "merged").map(t => t.number);
   const blockers = task.blockedBy.filter(b => !merged.includes(b));
   const working = tasks.filter(t => IN_PROGRESS.includes(t.status) && (!t.stopped || FINISHES_WHEN_STOPPED.includes(t.step)));
   const waiting = tasks.filter(t => t.status === "Needs you");
+  const isBegun = begun.includes(task.number);
   return [
+    ...(stopped === null ? [] : ["the run is stopped"]),
+    ...(isBegun || scope === null || scope.includes(task.number) ? [] : [`task ${task.number} is not part of this run`]),
+    ...(isBegun || limits.tasksPerRun === 0 || begun.length < limits.tasksPerRun ? [] : ["this run has begun as many tasks as it may"]),
     ...(blockers.length ? [`task ${task.number} is blocked by: ${blockers.join(", ")}`] : []),
     ...(working.length < limits.parallel ? [] : ["there is no free slot"]),
     ...(paused === false ? [] : ["the run is paused"]),
@@ -107,6 +111,7 @@ const MOVES = {
       ? put(task, "Building", "fix", { checkFixes: task.checkFixes + 1 })
       : limitReached(task, settings)
   },
+  push_stopped: { from: ["check"], by: ["program"], to: task => needsYou(task, "Weakens a protection") },
   review_passed: { from: ["review"], by: ["program"], problems: reviewProblems, to: task => put(task, "Review", "gate") },
   review_failed: { from: ["review"], by: ["program"], to: toFix },
   gate_safe: {
@@ -171,7 +176,8 @@ const MOVES = {
 const isLate = (task, { name, by }) =>
   task.stopped && by !== "owner" && name !== "owner_merged" && !FINISHES_WHEN_STOPPED.includes(task.step);
 
-// Gives `{ tasks }` with the move made, or `{ problems }` when it is refused.
+// Gives `{ tasks }` with the move made, or `{ problems }` when it is refused. Only `start` looks at the run itself:
+// `paused`, `stopped`, `scope` and `begun`, as in `engine.mjs`.
 // `by` must come from the saved action or the command used, never from what was sent.
 export function move(state, event) {
   const refuse = (...problems) => ({ problems });

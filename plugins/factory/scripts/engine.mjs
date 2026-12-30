@@ -1,7 +1,16 @@
 // Turns the state of a run and one event into the next state and the actions to hand out.
 //
-// The state is plain data: { tasks, records, endings }. A record holds what a task's own shape does not:
-//   current        the actions of the step the task is in: { action, started, isRestart, wasRefused, result, answer }
+// The state is plain data: { tasks, records, endings, stopped, scope, begun, undecided }. The last four are about the run:
+//   stopped        null while it runs, "after_step" when running agents may finish, "now" when they may not.
+//                  Until the owner starts a run, it is "now". A merge and the check after it are always finished.
+//   scope          the numbers of the tasks it may start, or null for all of them
+//   begun          the tasks worked on since it started, also those that were in progress then. They count for `tasksPerRun`,
+//                  and may start again whatever the scope and limit are.
+//   undecided      tasks whose check after the merge could not decide. They wait, and the run pauses, until the next run.
+//
+// A record holds what a task's own shape does not:
+//   current        the actions of the step the task is in:
+//                  { action, started, isRestart, wasRefused, isOverTime, result, answer }
 //   past           the result of every earlier action by its id, null when it was dropped without one
 //   history, trips what the circuit breaker looked at, and what it said when it tripped
 //   fixFiles       the files changed since the last review ended
@@ -13,21 +22,27 @@
 //   { kind: "answer", action, sent, work }                  from an agent. `work` only from a Builder, read from Git:
 //                                                           { version, files, fixFiles }, every file the task changed
 //                                                           and those that differ from the action's version
+//   { kind: "time", action, ranMinutes, waitedMinutes }     how long an agent has run, and how much of that was only waiting
 //   { kind: "result", action, sent, undone }                from a script. `undone`: a merge that broke the branch is undone
+//   { kind: "push_stopped", action }                        from the program, instead of the checks' result: the change may
+//                                                           not be pushed, so the task needs the owner
+//   { kind: "undecided", action }                           from the program: a check after a merge that proves nothing
 //   { kind: "owner", task, name, dependents }               a move only the owner may make
 //   { kind: "owner_merged", task, inMilestoneBranch }
-//   { kind: "run_started" }                                 the owner started the run, which ends a pause for stuck tasks
+//   { kind: "run_started", scope }                          the owner started a run, which ends every pause but that for usage
+//   { kind: "run_stopped", now }                            the owner stopped it, or it ended
 //   { kind: "recovered", tasks, repeat }                    from recovery
 
 import { isDeepStrictEqual } from "node:util";
 import { readAnswer } from "./answers.mjs";
-import { noProgress, outOfAgents, pauseReasons } from "./breaker.mjs";
+import { noProgress, outOfAgents, pauseReasons, ranTooLong } from "./breaker.mjs";
 import { move } from "./moves.mjs";
 import { chooseNext } from "./next-task.mjs";
 import { chooseReviewers } from "./reviewers.mjs";
 import { ROLES, actionId, checkAction, checkScriptResult, checkTask, checkTasks } from "./shapes.mjs";
 
 const FINISHES_WHEN_STOPPED = ["merge", "verify"];
+const IN_PROGRESS = ["Building", "Review"];
 
 const newRecord = () => ({ current: [], past: {}, history: [], trips: [], fixFiles: [], undoneMerges: 0 });
 const refuse = (...problems) => ({ problems });
@@ -36,11 +51,14 @@ const taskOf = (run, number) => run.tasks.find(t => t.number === number);
 const update = (run, number, more) => {
   run.tasks = run.tasks.map(t => t.number === number ? { ...t, ...more } : t);
 };
-const isHeld = task => task.stopped && !FINISHES_WHEN_STOPPED.includes(task.step);
+const mayBeStopped = task => !FINISHES_WHEN_STOPPED.includes(task.step);
+const isHeld = task => task.stopped && mayBeStopped(task);
 const isOpen = finding => finding.level === "must_fix" && finding.state === "open";
 const isUnfinished = entry => !entry.result;
 
-const handBack = record => record.current.filter(isUnfinished).forEach(entry => { entry.started = false; });
+// Whoever starts it next is another agent, with its own time.
+const release = entry => Object.assign(entry, { started: false, isOverTime: false });
+const handBack = record => record.current.filter(isUnfinished).forEach(release);
 const archive = (record, entries) => {
   for (const { action, result } of entries) record.past[action.id] = result;
   record.current = record.current.filter(entry => !entries.includes(entry));
@@ -60,10 +78,11 @@ const replaceTasks = (run, tasks) => {
 };
 
 const make = (run, event) => {
-  const { tasks, problems } = move({ tasks: run.tasks, settings: run.settings, paused: run.paused }, event);
+  const { tasks, problems } = move(run, event);
   if (problems) return { problems };
   const before = new Map(run.tasks.map(t => [t.number, t]));
   replaceTasks(run, tasks);
+  if (event.name === "start") run.begun = [...new Set([...run.begun, event.task])];
   for (const { number, status, step, reason } of tasks) {
     if (before.get(number).status === status) continue;
     if (status === "Needs you") run.endings.push(reason);
@@ -93,7 +112,7 @@ const addAction = (run, task, role, isRestart = false) => {
   const used = [...Object.keys(record.past), ...record.current.map(e => e.action.id)].filter(id => id.startsWith(start)).length;
   const numbered = { ...parts, try: used + 1 };
   const action = { id: actionId(numbered), ...numbered, version: task.version };
-  record.current.push({ action, started: false, isRestart, wasRefused: false, result: null, answer: null });
+  record.current.push({ action, started: false, isRestart, wasRefused: false, isOverTime: false, result: null, answer: null });
 };
 
 const missingRoles = (run, task) => {
@@ -115,16 +134,26 @@ const addActions = (run, task, roles) => {
 // Starts tasks and creates actions until everything that can be worked on has its actions.
 const settle = run => {
   for (;;) {
-    const pauses = pauseReasons(run, run.settings);
+    const pauses = [
+      ...pauseReasons(run, run.settings),
+      ...(run.usedPercent === null ? ["usage_unknown"] : []),
+      ...(run.undecided.length ? ["merge_undecided"] : [])
+    ];
     run.paused = pauses.length > 0;
     const { order, held } = chooseNext(run);
     const tasks = order.map(number => taskOf(run, number));
     const ready = tasks.find(t => t.status === "Ready");
     const short = tasks.find(t => t.status !== "Ready" && missingRoles(run, t).length);
     if (!ready && !short) {
-      const entries = order.flatMap(number => run.records[number].current).filter(isUnfinished);
-      const ids = started => entries.filter(e => e.started === started).map(e => e.action);
-      return { actions: ids(false), waiting: ids(true).map(a => a.id), held, pauses };
+      const entriesOf = numbers => numbers.flatMap(number => run.records[number].current).filter(isUnfinished);
+      // In a stopped run, a task can be held while its agents finish.
+      const running = entriesOf([...order, ...held.map(h => h.task)]).filter(e => e.started);
+      return {
+        actions: entriesOf(order).filter(e => !e.started).map(e => e.action),
+        waiting: running.map(e => e.action.id),
+        overTime: running.filter(e => e.isOverTime).map(e => e.action.id),
+        held: held.filter(h => !running.some(e => e.action.task === h.task)), pauses
+      };
     }
     const { problems } = short
       ? addActions(run, short, missingRoles(run, short))
@@ -246,6 +275,13 @@ const scriptDone = (run, { action: { task, step } }, { outcome, failed }, undone
   return make(run, { ...event, name: "verify_failed", undone });
 };
 
+const heldBack = (run, task, kind) => {
+  if (isHeld(task)) return `task ${task.number} is stopped`;
+  if (mayBeStopped(task) && (run.stopped === "now" || (run.stopped && kind === "started"))) return "the run is stopped";
+  return kind === "started" && task.step === "verify" && run.undecided.includes(task.number)
+    ? `task ${task.number} is checked again in the next run` : null;
+};
+
 // Finds the action an event is about, and refuses what can no longer change anything.
 const about = (run, { kind, action: id }, result = null) => {
   if (typeof id !== "string") return refuse("action must be the id of an action");
@@ -256,7 +292,8 @@ const about = (run, { kind, action: id }, result = null) => {
     if (finished || finished === null && !entry) return refuse("this action is finished");
     if (!entry) continue;
     const task = taskOf(run, entry.action.task);
-    if (isHeld(task)) return refuse(`task ${task.number} is stopped`);
+    const why = heldBack(run, task, kind);
+    if (why) return refuse(why);
     if (kind === "started" && entry.started) return refuse("this action was already started");
     if (kind !== "started" && !entry.started) return refuse("this action has not been started");
     return { entry, task };
@@ -279,7 +316,17 @@ const HANDLERS = {
   interrupted: (run, event) => {
     const { entry, problems } = about(run, event);
     if (problems) return { problems };
-    entry.started = false;
+    release(entry);
+    return {};
+  },
+  // An agent over its time may still hand back its answer. If it ends without one, it has failed.
+  time: (run, event) => {
+    const { ranMinutes, waitedMinutes } = event, { entry, problems } = about(run, event);
+    if (problems) return { problems };
+    if (entry.action.role === "script") return refuse("only an agent has a time limit");
+    if (![ranMinutes, waitedMinutes].every(m => Number.isFinite(m) && m >= 0) || waitedMinutes > ranMinutes)
+      return refuse("ranMinutes and waitedMinutes must be numbers, 0 or more, and it cannot wait longer than it ran");
+    entry.isOverTime ||= ranTooLong({ ranMinutes, waitedMinutes }, run.settings);
     return {};
   },
   failed: (run, event) => {
@@ -326,10 +373,34 @@ const HANDLERS = {
     entry.result = result;
     return scriptDone(run, entry, sent.result, undone);
   },
+  push_stopped: (run, event) => {
+    const result = { kind: "push_stopped" };
+    const { entry, task, isRepeated, problems } = about(run, event, result);
+    if (isRepeated || problems) return { problems };
+    entry.result = result;
+    return make(run, { task: task.number, name: "push_stopped", by: "program" });
+  },
+  undecided: (run, event) => {
+    const { entry, task, problems } = about(run, event);
+    if (problems) return { problems };
+    if (task.step !== "verify") return refuse("only the check after a merge can be undecided");
+    release(entry);
+    run.undecided = [...new Set([...run.undecided, task.number])];
+    return {};
+  },
   owner: (run, { task, name, dependents }) => make(run, { task, name, dependents, by: "owner" }),
   owner_merged: (run, { task, inMilestoneBranch }) => make(run, { task, name: "owner_merged", inMilestoneBranch, by: "script" }),
-  run_started: run => {
-    run.endings = [];
+  run_started: (run, { scope }) => {
+    const isList = Array.isArray(scope) && scope.length > 0 && scope.every(number => taskOf(run, number));
+    if (scope !== null && !isList) return refuse("scope must be null for every task, or a list of numbers of existing tasks");
+    const begun = run.tasks.filter(t => IN_PROGRESS.includes(t.status) && !isHeld(t)).map(t => t.number);
+    Object.assign(run, { endings: [], stopped: null, scope, begun, undecided: [] });
+    return {};
+  },
+  run_stopped: (run, { now }) => {
+    if (typeof now !== "boolean") return refuse("now must be true or false");
+    if (run.stopped !== "now") run.stopped = now ? "now" : "after_step";
+    if (now) for (const task of run.tasks.filter(mayBeStopped)) handBack(run.records[task.number]);
     return {};
   },
   recovered: (run, { tasks, repeat }) => {
@@ -345,7 +416,7 @@ const HANDLERS = {
 const contextProblems = ({ usedPercent, base }) => {
   const sample = { task: 1, attempt: 1, round: 1, step: "build", role: "builder", try: 1 };
   return [
-    ...(Number.isFinite(usedPercent) ? [] : ["usedPercent must be a number"]),
+    ...(usedPercent === null || Number.isFinite(usedPercent) ? [] : ["usedPercent must be a number, or null when it is not known"]),
     ...(checkAction({ id: actionId(sample), ...sample, version: base }).length ? ["base must be a full Git commit id"] : [])
   ];
 };
@@ -354,14 +425,16 @@ const contextProblems = ({ usedPercent, base }) => {
 export function newState(tasks) {
   const problems = checkTasks(tasks);
   if (problems.length) return { problems };
-  return { state: { tasks: structuredClone(tasks), records: Object.fromEntries(tasks.map(t => [t.number, newRecord()])), endings: [] } };
+  const records = Object.fromEntries(tasks.map(t => [t.number, newRecord()]));
+  return { state: { tasks: structuredClone(tasks), records, endings: [], stopped: "now", scope: null, begun: [], undecided: [] } };
 }
 
 // `base` is the newest version of the milestone branch, where new work starts.
-// `usedPercent` is how much of the usage window is gone.
+// `usedPercent` is how much of the usage window is gone, or null when the last reading is too old. No new task starts then.
 //
-// Gives `{ state, actions, waiting, held, pauses }`: the actions to start, the ids of those already running, why every
-// other task is not worked on, and why no new task starts. An agent whose id is not in `waiting` must be stopped.
+// Gives `{ state, actions, waiting, overTime, held, pauses }`: the actions to start, the ids of those already running, which
+// of these may only hand back their answer, why every other task is not worked on, and why no new task starts.
+// An agent whose id is not in `waiting` must be stopped.
 // A refused event gives `{ state, problems }` with the state as it was. A bad answer gives both, because it counts
 // against the agent. With `askAgain`, the same agent may answer once more.
 export function advance(state, event, { settings, usedPercent, base }) {
@@ -372,9 +445,9 @@ export function advance(state, event, { settings, usedPercent, base }) {
   const { problems, badAnswer, askAgain } = HANDLERS[event.kind](run, structuredClone(event));
   if (problems) return { state, problems };
   const next = settle(run);
-  const { tasks, records, endings } = run;
+  const { tasks, records, endings, stopped, scope, begun, undecided } = run;
   return {
-    state: { tasks, records, endings }, ...next,
+    state: { tasks, records, endings, stopped, scope, begun, undecided }, ...next,
     ...(badAnswer && { problems: badAnswer }), ...(askAgain && { askAgain })
   };
 }

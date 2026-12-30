@@ -2,7 +2,6 @@
 //
 // Each entry: what is broken, the fault that must be reported, and the edits as [file, code, broken code].
 // Some rules are guarded twice, so one edit alone would change nothing. Those entries break every guard.
-// The time limit of one agent is not here: the simulations have no clock. `breaker.test.mjs` covers it.
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -98,7 +97,39 @@ const BREAKER = {
   "a later success ends the pause for stuck tasks": [/it started while the run was paused/,
     ["breaker.mjs", "most >= limits.stuckInARow", "inARow >= limits.stuckInARow"]],
   "the usage pause starts too late": [/it started while the run was paused/,
-    ["breaker.mjs", "usedPercent >= limits.pauseAtUsage", "usedPercent > limits.pauseAtUsage"]]
+    ["breaker.mjs", "usedPercent >= limits.pauseAtUsage", "usedPercent > limits.pauseAtUsage"]],
+  "an agent may run one minute too long": [/these agents are over their time: \[\], expected \["/,
+    ["breaker.mjs", "ranMinutes - waitedMinutes > limits.agentMinutes", "ranMinutes - waitedMinutes > limits.agentMinutes + 1"]],
+  "waiting counts as an agent's working time": [/these agents are over their time: \["/,
+    ["breaker.mjs", "ranMinutes - waitedMinutes > limits.agentMinutes", "ranMinutes > limits.agentMinutes"]],
+  "a new agent takes over the time of the one before": [/these agents are over their time: \["/,
+    ["engine.mjs", "{ started: false, isOverTime: false }", "{ started: false }"]]
+};
+
+const RUN = {
+  "tasks outside the scope start": [/it started, but is not part of this run/,
+    ["next-task.mjs", "scope !== null && !scope.includes(task.number)", "false"],
+    ["moves.mjs", "isBegun || scope === null || scope.includes(task.number)", "true"]],
+  "one task too many is begun": [/it started after the run had reached its number of tasks/,
+    ["next-task.mjs", "limits.tasksPerRun - begun.length", "limits.tasksPerRun + 1 - begun.length"],
+    ["moves.mjs", "begun.length < limits.tasksPerRun", "begun.length <= limits.tasksPerRun"]],
+  "tasks start in a stopped run": [/it started while the run was stopped/,
+    ["next-task.mjs", 'if (stopped !== null) return { cause: "run_stopped" };', ""],
+    ["moves.mjs", "stopped === null ? []", "true ? []"]],
+  "tasks in progress go on in a stopped run": [/was handed out, but has to wait for the next run/,
+    ["next-task.mjs", "(!task.stopped && stopped === null)", "!task.stopped"]],
+  "agents go on after a stop at once": [/work counts as running that nobody is doing/,
+    ["engine.mjs", "if (now) for (const task", "if (false) for (const task"]],
+  "a stop after the step cuts agents off": [/was cut off, but may finish/,
+    ["engine.mjs", "if (now) for (const task", "if (true) for (const task"]],
+  "an undecided check does not pause the run": [/it started while the run was paused/,
+    ["engine.mjs", 'run.undecided.length ? ["merge_undecided"] : []', "false ? [] : []"]],
+  "an undecided check is tried again in the same run": [/verify was handed out, but has to wait for the next run/,
+    ["next-task.mjs", 'task.step === "verify" && undecided.includes(task.number)', "false"]],
+  "an unknown usage does not pause the run": [/it started while the run was paused/,
+    ["engine.mjs", 'run.usedPercent === null ? ["usage_unknown"] : []', "false ? [] : []"]],
+  "a stopped push goes on to review": [/after a stopped push, it is in review/,
+    ["moves.mjs", 'needsYou(task, "Weakens a protection")', 'put(task, "Review", "review")']]
 };
 
 const loadCopy = async edits => {
@@ -124,7 +155,7 @@ test("a copy with nothing broken has no faults", async () => {
   for (let seed = 1; seed <= 50; seed++) assert.deepEqual(simulate(seed, rules).faults, [], `seed ${seed}`);
 });
 
-for (const [group, rules] of Object.entries({ "unsafe merge": UNSAFE_MERGES, breaker: BREAKER }))
+for (const [group, rules] of Object.entries({ "unsafe merge": UNSAFE_MERGES, breaker: BREAKER, run: RUN }))
   for (const [what, [expected, ...edits]] of Object.entries(rules))
     test(`${group}: it is caught when ${what}`, async t => {
       const broken = await loadCopy(edits), others = new Set();

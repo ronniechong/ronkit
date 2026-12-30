@@ -19,8 +19,8 @@ const deepFreeze = value => {
   if (value !== null && typeof value === "object") Object.values(value).forEach(deepFreeze);
   return Object.freeze(value);
 };
-const choose = (tasks, { parallel = 3, pauseAtNeedsYou = 3, paused = false } = {}) =>
-  chooseNext(deepFreeze({ tasks, settings: { limits: { parallel, pauseAtNeedsYou } }, paused }));
+const choose = (tasks, { parallel = 3, pauseAtNeedsYou = 3, tasksPerRun = 0, paused = false, stopped = null, scope = null, begun = [], undecided = [] } = {}) =>
+  chooseNext(deepFreeze({ tasks, settings: { limits: { parallel, pauseAtNeedsYou, tasksPerRun } }, paused, stopped, scope, begun, undecided }));
 const causes = held => held.map(h => [h.task, h.cause]);
 
 test("tasks in progress come first, lowest number first, whatever the wave", () => {
@@ -96,9 +96,52 @@ test("a ready task is held for the first cause that applies", () => {
 
 test("anything but false counts as paused", () => {
   for (const paused of [true, undefined, null, 0, "false"]) {
-    const { order, held } = chooseNext(deepFreeze({ tasks: [ready(1)], settings: { limits: { parallel: 2, pauseAtNeedsYou: 3 } }, paused }));
+    const settings = { limits: { parallel: 2, pauseAtNeedsYou: 3, tasksPerRun: 0 } };
+    const { order, held } = chooseNext(deepFreeze({ tasks: [ready(1)], settings, paused, stopped: null, scope: null, begun: [], undecided: [] }));
     assert.deepEqual([order, causes(held)], [[], [[1, "run_paused"]]], String(paused));
   }
+});
+
+test("a stopped run holds everything but a merge and its check", () => {
+  const tasks = [building(1), task(2, { status: "Review", step: "gate" }), task(3, { status: "Review", step: "merge" }),
+    task(4, { status: "Review", step: "verify" }), ready(5), building(6, { stopped: true }), ready(7, { blockedBy: [1] })];
+  for (const stopped of ["after_step", "now"]) {
+    const { order, held } = choose(tasks, { parallel: 9, stopped });
+    assert.deepEqual(order, [3, 4], stopped);
+    assert.deepEqual(causes(held), [[1, "run_stopped"], [2, "run_stopped"], [5, "run_stopped"], [6, "stopped"], [7, "blocked"]], stopped);
+  }
+});
+
+test("a ready task is held by scope and by the task limit unless it has begun", () => {
+  const tasks = [ready(1), ready(2), ready(3), ready(4), building(5)];
+  const limits = { parallel: 9, tasksPerRun: 2 };
+  const { order, held } = choose(tasks, { ...limits, scope: [2, 3, 4] });
+  assert.deepEqual([order, causes(held)], [[5, 2, 3], [[1, "not_in_scope"], [4, "task_limit"]]]);
+  const begun = choose(tasks, { ...limits, scope: [2], begun: [1, 5] });
+  assert.deepEqual([begun.order, causes(begun.held)], [[5, 1], [[2, "task_limit"], [3, "not_in_scope"], [4, "not_in_scope"]]]);
+});
+
+test("the task limit counts before slots do, so tasks it leaves out are not just waiting for a slot", () => {
+  const tasks = [ready(1), ready(2), ready(3)];
+  assert.deepEqual(causes(choose(tasks, { parallel: 2, tasksPerRun: 1 }).held), [[2, "task_limit"], [3, "task_limit"]]);
+  assert.deepEqual(causes(choose(tasks, { parallel: 1, tasksPerRun: 2 }).held), [[2, "no_free_slot"], [3, "task_limit"]]);
+  assert.deepEqual(choose(tasks, { parallel: 2, tasksPerRun: 5, begun: [4, 5, 6] }).order, [1, 2]);
+});
+
+test("the cause of a ready task is the first of: run stopped, scope, task limit, paused, too many waiting", () => {
+  const tasks = [needsYou(2), ready(1)];
+  const state = { stopped: "now", scope: [9], begun: [8], tasksPerRun: 1, paused: true, pauseAtNeedsYou: 1 };
+  const changes = [{}, { stopped: null }, { scope: null }, { begun: [] }, { paused: false }];
+  const found = changes.map((_, i) => choose(tasks, Object.assign({}, state, ...changes.slice(0, i + 1))).held.find(h => h.task === 1).cause);
+  assert.deepEqual(found, ["run_stopped", "not_in_scope", "task_limit", "run_paused", "too_many_need_you"]);
+});
+
+test("a task whose check after the merge is undecided waits, and the others carry on", () => {
+  const verify = number => task(number, { status: "Review", step: "verify" });
+  const tasks = [verify(1), verify(2), building(3), ready(4)];
+  const { order, held } = choose(tasks, { paused: true, undecided: [1, 3] });
+  assert.deepEqual(order, [2, 3]);
+  assert.deepEqual(causes(held), [[1, "merge_undecided"], [4, "run_paused"]]);
 });
 
 test("the answer ignores input order, leaves input alone, and leaves out Done tasks", () => {
@@ -122,21 +165,30 @@ const randomState = seed => {
     const reason = status === "Needs you" ? { reason: "Agents are stuck" } : {};
     return task(i + 1, { ...reason, status, step, wave: 1 + Math.floor(next() * 3), blockedBy: lower, stopped: ["Ready", "Building", "Review"].includes(status) && next() < 0.3 });
   });
-  const limits = { parallel: 1 + Math.floor(next() * 3), pauseAtNeedsYou: 1 + Math.floor(next() * 3) };
-  return { tasks, settings: { limits }, paused: next() < 0.2 };
+  const limits = { parallel: 1 + Math.floor(next() * 3), pauseAtNeedsYou: 1 + Math.floor(next() * 3), tasksPerRun: pick([0, 1, 2, 3, 4]) };
+  const numbers = tasks.map(t => t.number), some = chance => numbers.filter(() => next() < chance);
+  const undecided = tasks.filter(t => t.step === "verify" && next() < 0.5).map(t => t.number);
+  // An undecided task always pauses the run.
+  return {
+    tasks, settings: { limits }, paused: undecided.length > 0 || next() < 0.1, undecided,
+    stopped: pick([null, null, null, null, null, "after_step", "now"]), scope: next() < 0.7 ? null : numbers.filter(() => next() < 0.6), begun: some(0.15)
+  };
 };
 
 test("starting agrees with the moves over generated states", () => {
-  for (let seed = 1; seed <= 400; seed++) {
+  for (let seed = 1; seed <= 2000; seed++) {
     const state = deepFreeze(randomState(seed)), at = `seed ${seed}`;
     assert.deepEqual(checkTasks(state.tasks), [], at);
     const { order, held } = chooseNext(state);
     const working = state.tasks.filter(t => ["Building", "Review"].includes(t.status) && (!t.stopped || ["merge", "verify"].includes(t.step)));
     const slotFree = working.length < state.settings.limits.parallel;
+    const { tasksPerRun } = state.settings.limits, room = tasksPerRun === 0 ? Infinity : Math.max(0, tasksPerRun - state.begun.length);
     for (const t of state.tasks.filter(t => t.status === "Ready")) {
       const startable = !move(state, { task: t.number, name: "start", by: "program" }).problems;
       const heldFor = held.find(h => h.task === t.number)?.cause;
-      assert.equal(order.includes(t.number) || (heldFor === "no_free_slot" && slotFree), startable, `${at} task ${t.number}`);
+      // Held for the limit only because other tasks take the room that is left: the move still allows it, if a slot is free.
+      const mayStart = order.includes(t.number) || (heldFor === "no_free_slot" && slotFree) || (heldFor === "task_limit" && room > 0 && slotFree);
+      assert.equal(mayStart, startable, `${at} task ${t.number}`);
     }
     for (const t of state.tasks.filter(t => t.status !== "Done")) {
       const places = (order.includes(t.number) ? 1 : 0) + held.filter(h => h.task === t.number).length;

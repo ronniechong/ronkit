@@ -8,7 +8,7 @@ const sha = n => n.toString(16).padStart(40, "0");
 const settings = ({ agents, ...over } = {}) => {
   const base = {
     review: { maxRounds: 2, maxCheckFixes: 3, lastTry: true, alwaysReview: { security: ["src/auth/**"], ui: [] } },
-    limits: { parallel: 1, agentRuns: 20, agentMinutes: 30, stuckInARow: 2, pauseAtUsage: 80, pauseAtNeedsYou: 3 },
+    limits: { parallel: 1, tasksPerRun: 0, agentRuns: 20, agentMinutes: 30, stuckInARow: 2, pauseAtUsage: 80, pauseAtNeedsYou: 3 },
     merge: { auto: true }, commands: { test: "npm test" }
   };
   return {
@@ -23,7 +23,7 @@ const task = (number, more = {}) => ({
 const deepFreeze = v => { if (v && typeof v === "object") { Object.values(v).forEach(deepFreeze); Object.freeze(v); } return v; };
 
 // Plays the session that asks what is next, starts it and reports back.
-const play = (tasks, over, context = {}) => {
+const play = (tasks, over, context = {}, scope = null) => {
   let commits = 0, out;
   const game = {
     context: { settings: settings(over), usedPercent: 0, base: BASE, ...context },
@@ -89,7 +89,7 @@ const play = (tasks, over, context = {}) => {
   const made = newState(tasks);
   assert.equal(made.problems, undefined, `${made.problems}`);
   game.state = made.state;
-  game.ok({ kind: "look" });
+  if (scope !== false) game.ok({ kind: "run_started", scope });
   return game;
 };
 const at = (game, status, step, more = {}) => {
@@ -525,7 +525,7 @@ test("stuck tasks in a row pause the run until the owner starts it", () => {
   const out = g.pass(2);
   assert.deepEqual([out.actions, out.pauses], [[], ["stuck_in_a_row"]]);
   assert.deepEqual(out.held.at(-1), { task: 3, cause: "run_paused" });
-  const resumed = g.ok({ kind: "run_started" });
+  const resumed = g.ok({ kind: "run_started", scope: null });
   assert.deepEqual([resumed.pauses, resumed.actions.map(a => a.task)], [[], [3]]);
 });
 
@@ -616,6 +616,175 @@ test("reviewers with nothing left to say still have to run again", () => {
   for (const role of REVIEWERS) g.review(role, role === "qa" ? { findings: ["Broken"] } : {});
   g.toReview({ reply: fixed(1) });
   assert.deepEqual(g.roles(), ["security_quick", "security", "code", "qa"]);
+});
+
+test("nothing starts until the owner starts a run, and a run may be limited to some tasks", () => {
+  const g = play([task(1), task(2)], { limits: { parallel: 2 } }, {}, false);
+  const before = g.ok({ kind: "look" });
+  assert.deepEqual([before.actions, before.held, g.state.stopped], [[], [{ task: 1, cause: "run_stopped" }, { task: 2, cause: "run_stopped" }], "now"]);
+  for (const scope of [undefined, [], [3], [1, 3], PII, [PII], 1, {}]) g.no({ kind: "run_started", scope });
+  assert.equal(g.state.stopped, "now");
+  const out = g.ok({ kind: "run_started", scope: [2] });
+  assert.deepEqual([out.actions.map(a => a.task), out.held, g.state.scope, g.state.begun, g.state.stopped], [[2], [{ task: 1, cause: "not_in_scope" }], [2], [2], null]);
+});
+
+test("a run begins no more tasks than the limit, and what it began carries on in the next run", () => {
+  const g = play([task(1), task(2)], { limits: { parallel: 2, tasksPerRun: 1 } });
+  assert.deepEqual([g.roles(), g.ok({ kind: "look" }).held], [["builder"], [{ task: 2, cause: "task_limit" }]]);
+  g.start("builder");
+  g.ok({ kind: "run_stopped", now: false });
+  const again = g.ok({ kind: "run_started", scope: null });
+  assert.deepEqual([again.actions, again.waiting.length, again.held, g.state.begun], [[], 1, [{ task: 2, cause: "task_limit" }], [1]]);
+  g.ok({ kind: "owner", task: 1, name: "cancel" });
+  const fresh = g.ok({ kind: "run_started", scope: null });
+  assert.deepEqual([fresh.actions.map(a => a.task), g.state.begun], [[2], [2]]);
+});
+
+test("a run started again clears its endings, and begins the tasks in progress that are not stopped", () => {
+  const g = play([task(1), task(2), task(3)], { limits: { parallel: 3 } });
+  g.start("builder", 1);
+  g.start("builder", 2);
+  g.ok({ kind: "owner", task: 2, name: "stop" });
+  g.ok(g.answer(g.start("builder", 3), { result: "ask", summary: "Stopped", reply: [], reason: "Costs money", ask: "May we?" }, g.work()));
+  assert.deepEqual(g.state.endings, ["Costs money"]);
+  g.ok({ kind: "run_stopped", now: false });
+  g.ok({ kind: "run_started", scope: [3] });
+  assert.deepEqual([g.state.endings, g.state.begun, g.state.scope], [[], [1], [3]]);
+});
+
+test("a run stopped after the step lets running agents finish and offers nothing else", () => {
+  const g = play([task(1), task(2), task(3)], { limits: { parallel: 3 } });
+  const first = g.start("builder", 1);
+  g.start("builder", 2);
+  const out = g.ok({ kind: "run_stopped", now: false });
+  assert.deepEqual([out.actions, out.waiting.length, out.held], [[], 2, [{ task: 3, cause: "run_stopped" }]]);
+  g.no({ kind: "started", action: g.record(3).current[0].action.id }, "stopped");
+  const done = g.ok(g.answer(first, { result: "done", summary: "Built", reply: [] }, g.work()));
+  at(g, "Building", "check");
+  assert.deepEqual([done.actions, done.waiting.length, done.held.map(h => [h.task, h.cause])], [[], 1, [[1, "run_stopped"], [3, "run_stopped"]]]);
+});
+
+test("a run stopped after the step still finishes a merge and its check", () => {
+  const g = play([task(1), task(2)], { limits: { parallel: 2 } });
+  g.toMerge();
+  g.ok({ kind: "run_stopped", now: false });
+  assert.deepEqual(g.roles(), ["script"]);
+  g.script({ outcome: "merged" });
+  assert.deepEqual(g.roles(), ["script"]);
+  const end = g.pass();
+  at(g, "Done", "merged");
+  assert.deepEqual(end.held, [{ task: 2, cause: "run_stopped" }]);
+});
+
+test("a run stopped now takes running agents back, for good, and the next run offers them again", () => {
+  const g = play([task(1)]);
+  const action = g.start("builder"), event = g.answer(action, { result: "done", summary: "Built", reply: [] }, g.work());
+  const out = g.ok({ kind: "run_stopped", now: true });
+  assert.deepEqual([out.actions, out.waiting, out.held], [[], [], [{ task: 1, cause: "run_stopped" }]]);
+  g.no(event, "stopped");
+  g.ok({ kind: "run_stopped", now: false });
+  assert.equal(g.state.stopped, "now");
+  g.no(event, "stopped");
+  g.no({ kind: "failed", action: action.id }, "stopped");
+  const [again] = g.ok({ kind: "run_started", scope: null }).actions;
+  assert.deepEqual([again, g.task().agentRuns], [action, 1]);
+  g.no(event, "not been started");
+  g.start("builder");
+  g.ok(event);
+  at(g, "Building", "check");
+});
+
+test("a run stopped now still lets a merge end", () => {
+  const g = play([task(1)]);
+  g.toMerge();
+  const merge = g.start("script");
+  assert.deepEqual(g.ok({ kind: "run_stopped", now: true }).waiting, [merge.id]);
+  g.ok({ kind: "result", action: merge.id, sent: { action: merge.id, version: merge.version, result: { outcome: "merged" } } });
+  at(g, "Review", "verify");
+  assert.deepEqual(g.roles(), ["script"]);
+});
+
+test("an agent over its time is reported until it ends, and may still answer", () => {
+  const g = play([task(1)]);
+  const action = g.start("builder"), time = (ranMinutes, waitedMinutes) => ({ kind: "time", action: action.id, ranMinutes, waitedMinutes });
+  for (const [ran, waited] of [[-1, 0], [5, -1], [5, 6], [NaN, 0], [5, NaN], ["40", 0], [40, "5"], [undefined, 0], [Infinity, 0], [null, 0]]) g.no(time(ran, waited));
+  assert.deepEqual(g.ok(time(30, 0)).overTime, []);
+  assert.deepEqual(g.ok(time(39, 9)).overTime, []);
+  const over = g.ok(time(41, 10));
+  assert.deepEqual([over.overTime, over.waiting], [[action.id], [action.id]]);
+  assert.deepEqual(g.ok(time(1, 0)).overTime, [action.id]);
+  assert.deepEqual(g.ok({ kind: "look" }).overTime, [action.id]);
+  g.no({ kind: "time", action: "1-1-1-build-builder-9", ranMinutes: 1, waitedMinutes: 0 });
+  const failed = g.ok({ kind: "failed", action: action.id });
+  assert.deepEqual([failed.overTime, failed.actions.map(a => a.id)], [[], [failed.actions[0].id]]);
+  const retry = g.start("builder");
+  assert.deepEqual(g.ok({ kind: "time", action: retry.id, ranMinutes: 99, waitedMinutes: 0 }).overTime, [retry.id]);
+  g.ok({ kind: "interrupted", action: retry.id });
+  assert.deepEqual(g.ok({ kind: "look" }).overTime, []);
+  g.start("builder");
+  g.ok({ kind: "time", action: retry.id, ranMinutes: 99, waitedMinutes: 0 });
+  g.ok(g.answer(retry, { result: "done", summary: "Built", reply: [] }, g.work()));
+  at(g, "Building", "check");
+  const check = g.start("script");
+  g.no({ kind: "time", action: check.id, ranMinutes: 99, waitedMinutes: 0 }, "agent");
+});
+
+test("an agent that fails again after running over its time leaves the task stuck", () => {
+  const g = play([task(1)]);
+  for (let i = 0; i < 2; i++) {
+    const action = g.start("builder");
+    g.ok({ kind: "time", action: action.id, ranMinutes: 99, waitedMinutes: 0 });
+    g.ok({ kind: "failed", action: action.id });
+  }
+  at(g, "Needs you", "question", { reason: STUCK });
+});
+
+test("a push that was stopped needs the owner, once, and the owner's answer gives a new attempt", () => {
+  const g = play([task(1)]);
+  g.build();
+  const check = g.start("script"), event = { kind: "push_stopped", action: check.id };
+  g.no({ kind: "owner", task: 1, name: "push_stopped" });
+  g.no({ ...event, action: PII });
+  g.ok(event);
+  at(g, "Needs you", "question", { reason: "Weakens a protection" });
+  const before = g.state;
+  g.ok(event);
+  assert.deepEqual(g.state, before);
+  assert.deepEqual(g.state.endings, ["Weakens a protection"]);
+  const [next] = g.ok({ kind: "owner", task: 1, name: "answered" }).actions;
+  assert.equal(next.attempt, 2);
+  const builder = g.start("builder");
+  g.no({ kind: "push_stopped", action: builder.id });
+});
+
+test("a check after a merge that decides nothing pauses the run, and is offered again in the next", () => {
+  const g = play([task(1), task(2), task(3)], { limits: { parallel: 2 } });
+  g.toMerge();
+  g.script({ outcome: "merged" });
+  const verify = g.start("script"), builder = g.start("builder", 2);
+  g.no({ kind: "undecided", action: builder.id }, "after a merge");
+  const out = g.ok({ kind: "undecided", action: verify.id });
+  assert.deepEqual([out.actions, out.waiting, out.pauses], [[], [builder.id], ["merge_undecided"]]);
+  assert.deepEqual(out.held, [{ task: 1, cause: "merge_undecided" }, { task: 3, cause: "run_paused" }]);
+  g.no({ kind: "started", action: verify.id }, "next run");
+  g.ok(g.answer(builder, { result: "done", summary: "Built", reply: [] }, g.work()));
+  assert.deepEqual(g.roles(), ["script"]);
+  const resumed = g.ok({ kind: "run_started", scope: null });
+  assert.deepEqual([resumed.pauses, resumed.actions.find(a => a.task === 1), g.state.undecided], [[], verify, []]);
+});
+
+test("an unknown usage pauses new tasks only", () => {
+  const g = play([task(1), task(2)]);
+  const action = g.start("builder");
+  g.context.usedPercent = null;
+  const out = g.ok({ kind: "look" });
+  assert.deepEqual([out.pauses, out.held], [["usage_unknown"], [{ task: 2, cause: "run_paused" }]]);
+  g.ok(g.answer(action, { result: "done", summary: "Built", reply: [] }, g.work()));
+  assert.deepEqual(g.roles(), ["script"]);
+  for (const usedPercent of [undefined, "5"]) {
+    g.context.usedPercent = usedPercent;
+    g.no({ kind: "look" });
+  }
 });
 
 test("unknown events, bad inputs and bad task lists are refused", () => {

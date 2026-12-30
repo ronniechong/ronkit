@@ -32,12 +32,16 @@ export function newChecker({ settings, tasks: firstTasks }) {
   const faults = [], seen = {}, actions = new Map(), books = new Map(firstTasks.map(t => [t.number, newBook(t.attempt)]));
   const starts = new Map(), stoppedByOwner = new Set();
   let tasks = structuredClone(firstTasks), offered = [], stuckRow = 0, stuckPause = false, usedPercent = 0;
+  // Nothing runs until the owner starts it. `begun` holds the tasks that count as part of the run, whatever its scope.
+  let runStopped = "now", scope = null, begun = new Set(), undecided = new Set();
 
   const fault = text => faults.push(text);
   const count = what => { seen[what] = (seen[what] ?? 0) + 1; };
   const taskIn = (list, number) => list.find(t => t.number === number);
   const now = number => taskIn(tasks, number);
-  const isPaused = () => stuckPause || usedPercent >= limits.pauseAtUsage;
+  const isPaused = () => stuckPause || undecided.size > 0 || usedPercent === null || usedPercent >= limits.pauseAtUsage;
+  const isUndecided = t => t.step === "verify" && undecided.has(t.number);
+  const isParked = t => isUndecided(t) || Boolean(runStopped) && !finishesWhenStopped(t);
   const needYou = list => list.filter(t => t.status === "Needs you").length;
   const openIn = book => [...book.findings.values()].filter(f => f.isOpen);
 
@@ -307,14 +311,33 @@ export function newChecker({ settings, tasks: firstTasks }) {
       return count("report repeated");
     }
     if (action.isDropped) return fault(`task ${number}: a late report for ${step} was accepted`);
+    if (runStopped === "now" && !["merge", "verify"].includes(step)) fault(`task ${number}: a report was accepted after the run was stopped at once`);
     if (event.kind === "started") {
       if (action.isStarted) fault(`task ${number}: the same work was started twice`);
-      action.isStarted = true;
+      if (isParked(task)) fault(`task ${number}: work was started that has to wait for the next run`);
+      Object.assign(action, { isStarted: true, isOverTime: false });
       if (step === "merge") judgeMerge(task, book, action);
       return;
     }
     if (!action.isStarted) fault(`task ${number}: a report was accepted before the work was started`);
     if (event.kind === "interrupted") { action.isStarted = false; return; }
+    if (event.kind === "time") {
+      if (SCRIPT_STEPS.includes(step)) fault(`task ${number}: a script was given a time limit`);
+      if (action.isOverTime || event.ranMinutes - event.waitedMinutes <= limits.agentMinutes) return;
+      action.isOverTime = true;
+      return count("agent over time");
+    }
+    if (event.kind === "undecided") {
+      if (step !== "verify") fault(`task ${number}: ${step} was accepted as undecided`);
+      action.isStarted = false;
+      undecided.add(number);
+      return expect(number, "an undecided check", { name: "merge undecided", to: { step: "verify" } });
+    }
+    if (event.kind === "push_stopped") {
+      if (step !== "check") fault(`task ${number}: a push was stopped at ${step}`);
+      action.outcome = "reported";
+      return expect(number, "a stopped push", { name: "push stopped", to: { status: "Needs you", step: "question", reason: "Weakens a protection" } });
+    }
     if (result.problems) {
       if (result.askAgain && action.wasRefused) fault(`task ${number}: an agent was asked for a third answer`);
       if (result.askAgain) { action.wasRefused = true; return count("bad answer"); }
@@ -355,12 +378,30 @@ export function newChecker({ settings, tasks: firstTasks }) {
     if (missing.length) fault(`task ${task.number}: UNSAFE MERGE without ${missing.join(", ")} for this version`);
   };
 
-  const recovered = (before, { found, lost }) => {
-    // Only saved data tells how tasks ended, so losing all of it ends a pause for stuck tasks.
-    if (lost.length === found.length) {
-      stuckRow = 0;
-      stuckPause = false;
+  const newRun = (stopped, newScope, inProgress) => {
+    [stuckRow, stuckPause] = [0, false];
+    [runStopped, scope, begun, undecided] = [stopped, newScope, new Set(inProgress), new Set()];
+  };
+  const runStarted = (before, { scope: chosen }) => {
+    if (chosen !== null && !(Array.isArray(chosen) && chosen.length && chosen.every(now))) return fault("a run was started for tasks that do not exist");
+    const waited = before.filter(t => isWorking(t) && !isHeld(t) && isParked(t));
+    newRun(null, chosen, before.filter(t => isWorking(t) && !isHeld(t)).map(t => t.number));
+    for (const { number, step, round } of waited) {
+      const book = books.get(number), needed = step === "review" ? book.required.filter(r => !book.answers.has(r)).length : 1;
+      const isForAgents = !SCRIPT_STEPS.includes(step);
+      expect(number, "a new run", { name: "carried on in a new run", to: { step, round } }, ...(isForAgents ? outOfAgents(book, needed) : []));
     }
+    return waited.map(t => t.number);
+  };
+  const runWasStopped = ({ now: atOnce }) => {
+    count(atOnce ? "run stopped at once" : "run stopped after the step");
+    if (runStopped !== "now") runStopped = atOnce ? "now" : "after_step";
+    if (atOnce) for (const a of actions.values()) if (!isOver(a) && !["merge", "verify"].includes(a.step)) a.isStarted = false;
+  };
+
+  const recovered = (before, { found, lost }) => {
+    // Only saved data tells about the run and how tasks ended, so losing all of it ends the run and every pause.
+    if (lost.length === found.length) newRun("now", null, []);
     for (const a of actions.values()) if (a.isStarted && !isOver(a)) a.isStarted = false;
     for (const seen of found) {
       const { number } = seen, task = now(number), wasStopped = stoppedByOwner.has(number);
@@ -406,18 +447,30 @@ export function newChecker({ settings, tasks: firstTasks }) {
       if (task.blockedBy.some(b => now(b).step !== "merged")) fault(`task ${task.number}: it started before its blockers were done`);
       if (tasks.filter(t => isWorking(t) && !isHeld(t)).length > limits.parallel) fault(`task ${task.number}: it started without a free slot`);
       if (isPaused()) fault(`task ${task.number}: it started while the run was paused`);
+      if (runStopped) fault(`task ${task.number}: it started while the run was stopped`);
+      if (scope && !scope.includes(task.number) && !begun.has(task.number)) fault(`task ${task.number}: it started, but is not part of this run`);
+      if (!begun.has(task.number) && limits.tasksPerRun && begun.size >= limits.tasksPerRun) fault(`task ${task.number}: it started after the run had reached its number of tasks`);
+      begun.add(task.number);
       if (needYou(tasks) >= limits.pauseAtNeedsYou) fault(`task ${task.number}: it started while too many tasks need the owner`);
     }
   };
 
-  const watchActions = ({ actions: next, waiting }) => {
+  const watchActions = ({ actions: next, waiting, overTime }) => {
     const ids = [...next.map(a => a.id), ...waiting];
     for (const a of actions.values()) if (!isOver(a) && !ids.includes(a.id)) {
-      if (isHeld(now(a.task)) && a.attempt === now(a.task).attempt && a.step === now(a.task).step) a.isStarted = false;
-      else a.isDropped = true;
+      const task = now(a.task), isSamePlace = same([a.attempt, a.round, a.step], [task.attempt, task.round, task.step]);
+      if (!isSamePlace || !isHeld(task) && !isParked(task)) a.isDropped = true;
+      else {
+        if (a.isStarted && !isHeld(task)) fault(`task ${a.task}: ${a.role} was cut off, but may finish`);
+        a.isStarted = false;
+      }
     }
+    for (const id of waiting) if (!actions.get(id)?.isStarted) fault("work counts as running that nobody is doing");
+    const late = waiting.filter(id => actions.get(id)?.isOverTime);
+    if (!same([...overTime].sort(), [...late].sort())) fault(`these agents are over their time: ${JSON.stringify(overTime)}, expected ${JSON.stringify(late)}`);
     for (const sent of next) {
       const task = now(sent.task), book = books.get(sent.task), known = actions.get(sent.id);
+      if (isParked(task)) fault(`task ${sent.task}: ${sent.step} was handed out, but has to wait for the next run`);
       if (known?.isStarted || known?.isDropped || known && isOver(known)) fault(`task ${sent.task}: ${sent.step} was handed out twice`);
       if (known) continue;
       const replaces = [...actions.values()].find(a => a.replaced && same([a.task, a.attempt, a.round, a.step, a.role], [sent.task, sent.attempt, sent.round, sent.step, sent.role]));
@@ -457,9 +510,10 @@ export function newChecker({ settings, tasks: firstTasks }) {
       about = [];
       if (same(before, tasks) && !same(wasOffered, result.actions)) fault("asking again gave other work");
     } else if (event.kind === "run_started") {
+      about = runStarted(before, event) ?? [];
+    } else if (event.kind === "run_stopped") {
       about = [];
-      stuckRow = 0;
-      stuckPause = false;
+      runWasStopped(event);
     } else if (event.kind === "recovered") recovered(before, { found, lost });
     else if (event.kind === "owner") {
       ownerActed(before, event);
@@ -490,6 +544,10 @@ export function newChecker({ settings, tasks: firstTasks }) {
       stopped: t => t.stopped && stoppedByOwner.has(t.number),
       blocked: (t, { blockedBy }) => t.status === "Ready" && blockedBy?.length > 0 && blockedBy.every(b => t.blockedBy.includes(b) && now(b).step !== "merged"),
       run_paused: t => t.status === "Ready" && isPaused(),
+      run_stopped: t => Boolean(runStopped) && !t.stopped && (t.status === "Ready" || isWorking(t) && !finishesWhenStopped(t)),
+      not_in_scope: t => t.status === "Ready" && Boolean(scope) && !scope.includes(t.number) && !begun.has(t.number),
+      task_limit: t => t.status === "Ready" && !begun.has(t.number) && limits.tasksPerRun > 0 && begun.size >= limits.tasksPerRun,
+      merge_undecided: t => isUndecided(t),
       // The owner frees such a task by answering another, so it counts as needing the owner.
       too_many_need_you: t => t.status === "Ready" && t.blockedBy.every(b => now(b).step === "merged") && needYou(tasks) >= limits.pauseAtNeedsYou
     };
