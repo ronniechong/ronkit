@@ -22,8 +22,12 @@ const page = (list, map, after) => {
 };
 const node = i => ({
   fullDatabaseId: String(i.id), number: i.number, title: i.title, body: i.body, state: i.state, stateReason: i.stateReason, viewerDidAuthor: i.author,
-  parent: i.parent ? { fullDatabaseId: String(i.parent) } : null, labels: { nodes: i.labels.map(name => ({ name })) },
-  blockedBy: { totalCount: i.blockedBy.length, nodes: i.blockedBy.slice(0, 50).map(id => ({ fullDatabaseId: String(id) })) }
+  parent: i.parent ? { fullDatabaseId: String(i.parent), number: s.issues.find(o => o.id === i.parent)?.number } : null, labels: { nodes: i.labels.map(name => ({ name })) },
+  blockedBy: { totalCount: i.blockedBy.length, nodes: i.blockedBy.slice(0, 50).map(id => {
+    const other = s.issues.find(o => o.id === id);
+    return { fullDatabaseId: String(id), number: other?.number, state: other?.state };
+  }) },
+  comments: { totalCount: (i.comments ?? []).length, nodes: (i.comments ?? []).slice(-50) }
 });
 if (path === "graphql") {
   const { query, variables } = JSON.parse(stdin);
@@ -31,8 +35,10 @@ if (path === "graphql") {
   else if (s.queryFails && (s.queryFails === true || s.queryFails--)) { save(); send("502 Bad Gateway", { message: "Bad gateway" }, 1); }
   else {
     const found = s.milestones.find(m => m.number === variables.number);
-    const repository = query.includes("milestone(number")
-      ? { milestone: found ? { issues: page(s.issues.filter(i => i.milestone === found.number).sort((a, b) => a.number - b.number), node, variables.after) } : null }
+    const repository = query.includes("issue(number")
+      ? { issue: { comments: page(s.issues.find(i => i.number === variables.number).comments ?? [], c => c, variables.after) } }
+      : query.includes("milestone(number")
+      ? { milestone: found ? { title: found.title, state: found.state, issues: page(s.issues.filter(i => i.milestone === found.number).sort((a, b) => a.number - b.number), node, variables.after) } : null }
       : query.includes("milestones(") ? { milestones: page(s.milestones, m => m, variables.after) } : { labels: page(s.labels, name => ({ name }), variables.after) };
     send("200 OK", { data: { repository } });
   }
