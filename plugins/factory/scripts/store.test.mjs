@@ -189,7 +189,9 @@ test("writers killed at random moments lose no confirmed update", async () => {
     confirmed += results.reduce((sum, r) => sum + r.confirmed, 0);
     const now = read(folder);
     assert.ok(now.saved, `round ${round}: ${JSON.stringify(now)}`);
-    assert.ok(now.saved.counter >= confirmed, `round ${round}: ${now.saved.counter} < ${confirmed}`);
+    // On a busy computer, all can be killed before the first change.
+    const kept = now.saved.counter ?? 0;
+    assert.ok(kept >= confirmed, `round ${round}: ${kept} < ${confirmed}`);
     const began = Date.now();
     const next = count(folder);
     confirmed = next.saved.counter;
