@@ -13,8 +13,8 @@ import { scan } from "./scan.mjs";
 const MOST_TASKS = 100;
 const MOST_BLOCKERS = 50;
 
-const PAGE = "pageInfo { hasNextPage endCursor }";
-const inRepo = (variables, fields) => `query($owner: String!, $name: String!, $after: String${variables}) { repository(owner: $owner, name: $name) { ${fields} } }`;
+export const PAGE = "pageInfo { hasNextPage endCursor }";
+export const inRepo = (variables, fields) => `query($owner: String!, $name: String!, $after: String${variables}) { repository(owner: $owner, name: $name) { ${fields} } }`;
 const LABELS = inRepo("", `labels(first: 100, after: $after) { ${PAGE} nodes { name } }`);
 const MILESTONES = inRepo("", `milestones(first: 100, after: $after) { ${PAGE} nodes { number title description state } }`);
 // GitHub's search and its REST lists show a new issue only after some seconds, which would create it twice.
@@ -23,7 +23,8 @@ const ISSUES = inRepo(", $number: Int!", `milestone(number: $number) {
     fullDatabaseId number title body state stateReason viewerDidAuthor parent { fullDatabaseId }
     labels(first: 100) { nodes { name } } blockedBy(first: ${MOST_BLOCKERS}) { totalCount nodes { fullDatabaseId } } } } }`);
 
-class Stop extends Error {}
+// Its message is for the owner, and never holds a text from GitHub.
+export class Stop extends Error {}
 const AGAIN = "Wait a minute, then run the same again to do the rest";
 
 const lower = text => text.toLowerCase();
@@ -77,7 +78,8 @@ function post(repo, personal, where, method, path, body) {
   return github(repo, method, path, body);
 }
 
-function listAll(repo, query, pick, variables = {}) {
+// Every node of a list, page by page. `pick` gives the list out of the reply's repository. Throws `Stop` when GitHub does not show it.
+export function listAll(repo, query, pick, variables = {}) {
   const nodes = [];
   for (let after = null; ;) {
     // Only reading is tried again by itself, because it cannot change anything.
@@ -92,7 +94,7 @@ function listAll(repo, query, pick, variables = {}) {
 }
 
 // Issues that were closed as "not planned" were given up, so they do not count as a load.
-const isActive = ({ state, stateReason }) => state === "OPEN" || stateReason === "COMPLETED";
+export const isActive = ({ state, stateReason }) => state === "OPEN" || stateReason === "COMPLETED";
 
 // The ids of the loads with issues in a milestone that has one of these titles. Gives `{ loads }`, or `{ problems }`.
 export function findLoads(repo, titles) {
