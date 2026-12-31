@@ -135,7 +135,7 @@ test("one small card is written exactly", () => {
     "### Code reviewer (test-model): approved", "2026-06-01 10:45 UTC, took 3 minutes, looked at version `2000000`", "Looks fine",
     "### Gatekeeper (test-model): safe to merge", "2026-06-01 10:55 UTC, took 3 minutes, looked at version `2000000`", "Safe to merge",
     "2026-06-01 10:55 UTC: It needed you: Ready for you to merge.",
-    '<!-- factory {"kind":"card","task":1,"part":1,"parts":1} -->'
+    `<!-- factory {"kind":"card","task":1,"part":1,"parts":1,"since":${run.log(1)[0].at}} -->`
   ].join("\n\n"));
 });
 
@@ -420,7 +420,7 @@ test("hostile text in every kind of passage, a title, a model and a check name c
   assert.ok(card.parts.length >= 1);
   card.parts.forEach((part, i) => {
     assert.equal(part.match(/^<!-- factory/gm).length, 1, "one marker");
-    assert.deepEqual(readMarker(part), { kind: "card", task: 1, part: i + 1, parts: card.parts.length });
+    assert.deepEqual(readMarker(part), { kind: "card", task: 1, part: i + 1, parts: card.parts.length, since: run.log(1)[0].at });
   });
   const text = textOf(card);
   const bare = text.replace(/^<!-- factory .* -->$/gm, "").replace(/(`+)[^`]*?\1/g, "");
@@ -502,7 +502,7 @@ function checkSplit(run, longest) {
   parts.forEach((part, i) => {
     assert.ok(part.length <= longest, `part ${i + 1} has ${part.length}`);
     assert.ok(part.isWellFormed());
-    assert.deepEqual(readMarker(part), { kind: "card", task: 1, part: i + 1, parts: parts.length });
+    assert.deepEqual(readMarker(part), { kind: "card", task: 1, part: i + 1, parts: parts.length, since: run.log(1)[0].at });
     assert.ok(part.startsWith(`**Factory** · Report card for #1, part ${i + 1} of ${parts.length}\n\n`));
     assert.equal(part.match(/^<!-- factory/gm).length, 1);
   });
@@ -788,7 +788,7 @@ test("in simulated milestones, every card shows the findings as the rules hold t
       assert.ok(!/Finding \d+/.test(textOf(unread)), `seed ${seed} #${t.number}: an unread text is shown`);
       const card = make(Object.fromEntries(unread.unread.map(u => [u.id, "clean"])));
       assert.deepEqual(card.unread, []);
-      card.parts.forEach((part, i) => assert.deepEqual(readMarker(part), { kind: "card", task: t.number, part: i + 1, parts: card.parts.length }, `seed ${seed}`));
+      card.parts.forEach((part, i) => assert.deepEqual(readMarker(part), { kind: "card", task: t.number, part: i + 1, parts: card.parts.length, since: log[0]?.at ?? 0 }, `seed ${seed}`));
       const shown = textOf(card).split("\n");
       for (const f of t.findings) {
         const label = f.level === "must_fix" ? "Must fix" : "Suggestion";

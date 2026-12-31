@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkDraft } from "./draft.mjs";
 import { preparePosts } from "./create.mjs";
 import { allLabels } from "./labels.mjs";
@@ -270,8 +271,12 @@ describe("what is scanned", () => {
     assert.ok(r.result.problems.some(p => /blocked word/.test(p)));
     assert.equal(read(w).log.filter(x => x.method === "PUT").length, 0);
   });
-  test("create.mjs has exactly one call of github(", () => {
-    assert.equal(readFileSync(new URL("./create.mjs", import.meta.url), "utf8").match(/(?<![\w.])github\(/g).length, 1);
+  test("only post.mjs can write to GitHub", () => {
+    const here = fileURLToPath(new URL("./", import.meta.url));
+    const files = readdirSync(here, { recursive: true }).filter(f => f.endsWith(".mjs") && !f.endsWith(".test.mjs") && f !== "outside.mjs" && !f.startsWith("simulate"));
+    assert.ok(files.length > 20);
+    const writes = files.filter(f => /(?<![\w.])github\(|import \{[^}]*\bgithub\b[^}]*\}|\bmutation\b/.test(readFileSync(join(here, f), "utf8")));
+    assert.deepEqual(writes, ["post.mjs"]);
   });
 });
 

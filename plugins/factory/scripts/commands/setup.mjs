@@ -6,7 +6,8 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { checkPlace } from "../identity.mjs";
 import { allLabels } from "../labels.mjs";
-import { git, github, graphql, runProject } from "../outside.mjs";
+import { git, graphql, runProject } from "../outside.mjs";
+import { postLabel } from "../post.mjs";
 import { commandWords, joinSettings } from "../settings.mjs";
 import { changeSettings, readSettings, show } from "./config.mjs";
 
@@ -123,7 +124,7 @@ function carryOut(plan, answers, { cwd, home }) {
     if (problems) return problems;
   }
   for (const label of missing) {
-    const { ok, data } = github(repo, "POST", "labels", label);
+    const { ok, data } = postLabel(repo, label);
     // Someone else, or a request that seemed lost, may have made it in the meantime.
     if (!ok && !data?.errors?.some(({ code }) => code === "already_exists")) return [`GitHub did not create the label ${label.name}`];
   }

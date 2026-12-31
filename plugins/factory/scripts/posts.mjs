@@ -134,15 +134,16 @@ const shownText = (task, text, isHidden) => isHidden ? [HIDDEN, `You can read it
 //   split                     instead of `ask`, when the task is too big: the split that the Builder proposes
 //   isHidden                  true when `ask` or `split` may not be shown
 //   pullRequest, notChecked   when it is ready to merge: its number, and the roles that nobody did
+//   times                     optional: 2 when it is the second time for the same reason in this round, and so on
 export function needsYouComment(about) {
-  const { task, attempt, round, reason } = about;
+  const { task, attempt, round, reason, times = 1 } = about;
   if (!REASONS.includes(reason)) throw new TypeError("a known reason is needed");
-  if (![task, attempt, round].every(count)) throw new TypeError("the task, attempt and round are needed");
+  if (![task, attempt, round, times].every(count)) throw new TypeError("the task, attempt and round are needed");
   const kind = reason === "Agents are stuck" ? "stuck" : reason === "Ready for you to merge" ? "toMerge" : about.split === undefined ? "question" : "tooBig";
   const isAgents = kind === "question" || kind === "tooBig";
   if (!ASKS[kind].needs(about) || (!isAgents && (about.ask !== undefined || about.split !== undefined)) || (kind === "tooBig" && about.ask !== undefined))
     throw new TypeError("this reason needs other fields");
-  return joined([`**Factory** · Needs you: ${reason}`, ...ASKS[kind].says(about)], { kind: "needs_you", reason, attempt, round });
+  return joined([`**Factory** · Needs you: ${reason}`, ...ASKS[kind].says(about)], { kind: "needs_you", reason, attempt, round, ...(times > 1 && { times }) });
 }
 
 export function attemptComment(attempt) {
@@ -181,11 +182,11 @@ const MARKER = /^<!-- factory (\{.*\}) -->$/gm;
 const MARKERS = {
   task: ({ key, load }) => /^T[1-9]\d{0,2}$/.test(key) && isLoad(load),
   deliverable: ({ key, load }) => /^D[1-9]\d{0,2}$/.test(key) && isLoad(load),
-  needs_you: ({ reason, attempt, round }) => REASONS.includes(reason) && count(attempt) && count(round),
+  needs_you: ({ reason, attempt, round, times = 1 }) => REASONS.includes(reason) && [attempt, round, times].every(count),
   attempt: ({ attempt }) => Number.isSafeInteger(attempt) && attempt >= 2,
   pull_request: ({ task, use }) => count(task) && count(use),
   final: ({ milestone }) => count(milestone),
-  card: ({ task, part, parts }) => [task, part, parts].every(count) && part <= parts
+  card: ({ task, part, parts, since }) => [task, part, parts].every(count) && part <= parts && Number.isSafeInteger(since)
 };
 
 const parse = json => {

@@ -7,8 +7,9 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { PAGE, Stop, inRepo, listAll } from "./create.mjs";
+import { PAGE, inRepo, listAll } from "./create.mjs";
 import { git } from "./outside.mjs";
+import { Stop } from "./post.mjs";
 
 const PULLS = inRepo(", $base: String!", `pullRequests(first: 50, after: $after, baseRefName: $base, orderBy: { field: CREATED_AT, direction: ASC }) { ${PAGE}
   nodes { number state body headRefName headRefOid isCrossRepository viewerDidAuthor mergeCommit { oid } } }`);

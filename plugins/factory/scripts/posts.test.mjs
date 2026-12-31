@@ -646,14 +646,16 @@ const RAW_BAD = {
   "pull_request: use text": { kind: "pull_request", task: 1, use: "1" }, "pull_request: use missing": { kind: "pull_request", task: 1 },
   "pull_request: task fraction": { kind: "pull_request", task: 1.5, use: 1 },
   "final: 0": { kind: "final", milestone: 0 }, "final: text": { kind: "final", milestone: "3" }, "final: missing": { kind: "final" }, "final: negative": { kind: "final", milestone: -1 },
-  "card: part above parts": { kind: "card", task: 1, part: 3, parts: 2 }, "card: part 0": { kind: "card", task: 1, part: 0, parts: 2 },
-  "card: parts 0": { kind: "card", task: 1, part: 1, parts: 0 }, "card: task 0": { kind: "card", task: 0, part: 1, parts: 1 },
-  "card: part text": { kind: "card", task: 1, part: "1", parts: 2 }, "card: parts text": { kind: "card", task: 1, part: 1, parts: "2" },
-  "card: task text": { kind: "card", task: "1", part: 1, parts: 1 }, "card: part missing": { kind: "card", task: 1, parts: 2 }, "card: parts missing": { kind: "card", task: 1, part: 1 },
-  "card: fraction": { kind: "card", task: 1, part: 1.5, parts: 2 },
+  "card: part above parts": { kind: "card", task: 1, part: 3, parts: 2, since: 9 }, "card: part 0": { kind: "card", task: 1, part: 0, parts: 2, since: 9 },
+  "card: parts 0": { kind: "card", task: 1, part: 1, parts: 0, since: 9 }, "card: task 0": { kind: "card", task: 0, part: 1, parts: 1, since: 9 },
+  "card: part text": { kind: "card", task: 1, part: "1", parts: 2, since: 9 }, "card: parts text": { kind: "card", task: 1, part: 1, parts: "2", since: 9 },
+  "card: task text": { kind: "card", task: "1", part: 1, parts: 1, since: 9 }, "card: part missing": { kind: "card", task: 1, parts: 2, since: 9 }, "card: parts missing": { kind: "card", task: 1, part: 1, since: 9 },
+  "card: since missing": { kind: "card", task: 1, part: 1, parts: 2 }, "card: since text": { kind: "card", task: 1, part: 1, parts: 2, since: "9" },
+  "card: fraction": { kind: "card", task: 1, part: 1.5, parts: 2, since: 9 },
   "needs_you: attempt missing": { kind: "needs_you", reason: "Costs money", round: 1 }, "needs_you: round missing": { kind: "needs_you", reason: "Costs money", attempt: 1 },
   "needs_you: attempt 0": { kind: "needs_you", reason: "Costs money", attempt: 0, round: 1 }, "needs_you: round 0": { kind: "needs_you", reason: "Costs money", attempt: 1, round: 0 },
   "needs_you: attempt text": { kind: "needs_you", reason: "Costs money", attempt: "1", round: 1 }, "needs_you: round text": { kind: "needs_you", reason: "Costs money", attempt: 1, round: "1" },
+  "needs_you: times 0": { kind: "needs_you", reason: "Costs money", attempt: 1, round: 1, times: 0 },
   "needs_you: no reason": { kind: "needs_you", attempt: 1, round: 1 }
 };
 
@@ -661,7 +663,7 @@ test("each new marker reads back, and bad values of each are refused", () => {
   assert.deepEqual(readMarker(raw({ kind: "pull_request", task: 4, use: 8 })), { kind: "pull_request", task: 4, use: 8 });
   assert.deepEqual(readMarker(raw({ kind: "final", milestone: 3 })), { kind: "final", milestone: 3 });
   for (const [part, parts] of [[1, 1], [1, 2], [2, 2], [7, 9]]) {
-    const data = { kind: "card", task: 5, part, parts };
+    const data = { kind: "card", task: 5, part, parts, since: 9 };
     assert.deepEqual(readMarker(raw(data)), data);
   }
   assert.deepEqual(readMarker(raw({ kind: "needs_you", reason: "Costs money", attempt: 3, round: 1 })), { kind: "needs_you", reason: "Costs money", attempt: 3, round: 1 });
@@ -671,4 +673,12 @@ test("each new marker reads back, and bad values of each are refused", () => {
 test("the posts of the program read back with their own marker", () => {
   assert.deepEqual(readMarker(pullRequestPost({ number: 4, title: "x", body: "b" }, 8).body), { kind: "pull_request", task: 4, use: 8 });
   assert.deepEqual(readMarker(finalPullRequestPost({ number: 3, title: "x", tasks: [] }).body), { kind: "final", milestone: 3 });
+});
+
+test("a second time for the same reason in one round has another marker, and the first has none", () => {
+  const about = { task: 4, attempt: 1, round: 2, reason: "Agents are stuck" }, marker = { kind: "needs_you", reason: "Agents are stuck", attempt: 1, round: 2 };
+  assert.deepEqual(readMarker(needsYouComment(about)), marker);
+  assert.deepEqual(readMarker(needsYouComment({ ...about, times: 1 })), marker);
+  assert.deepEqual(readMarker(needsYouComment({ ...about, times: 2 })), { ...marker, times: 2 });
+  assert.throws(() => needsYouComment({ ...about, times: 0 }), TypeError);
 });

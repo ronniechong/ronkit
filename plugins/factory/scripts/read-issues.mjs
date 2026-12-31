@@ -1,15 +1,16 @@
 // Reads a loaded milestone back from its issues, which hold everything needed to go on when the saved data is lost.
 // It changes nothing. Problems name the issue and never repeat a text, which could hold personal information.
 
-import { PAGE, Stop, inRepo, isActive, listAll } from "./create.mjs";
+import { PAGE, inRepo, isActive, listAll } from "./create.mjs";
 import { readStatus } from "./labels.mjs";
+import { Stop } from "./post.mjs";
 import { readComments, readMarker } from "./posts.mjs";
 import { RISKS, SIZES, TYPES, findLoop } from "./shapes.mjs";
 
-const COMMENTS = "totalCount nodes { body viewerDidAuthor }";
+export const COMMENTS = "totalCount nodes { fullDatabaseId body viewerDidAuthor }";
 const MILESTONE = inRepo(", $number: Int!", `milestone(number: $number) { title state
   issues(first: 50, after: $after, orderBy: { field: CREATED_AT, direction: ASC }) { ${PAGE} nodes {
-    fullDatabaseId number title body state stateReason viewerDidAuthor parent { number } labels(first: 100) { nodes { name } }
+    nodeId: id fullDatabaseId number title body state stateReason viewerDidAuthor parent { number } labels(first: 100) { nodes { id name } }
     blockedBy(first: 50) { totalCount nodes { fullDatabaseId number state } } comments(last: 50) { ${COMMENTS} } } } }`);
 const ALL_COMMENTS = inRepo(", $number: Int!", `issue(number: $number) { comments(first: 100, after: $after) { ${PAGE} ${COMMENTS} } }`);
 
@@ -19,7 +20,8 @@ const HAS_STARTED = ["Building", "Review", "Needs you", "Done"];
 
 const numbers = issues => issues.map(({ number }) => `#${number}`).join(", ");
 
-function readMilestone(repo, number) {
+// Every issue of a milestone as it is now, with `marker`, null when it is not one of ours.
+export function readMilestone(repo, number) {
   let milestone;
   const nodes = listAll(repo, MILESTONE, found => {
     if (found.milestone === null) throw new Stop("GitHub has no milestone with this number");
@@ -27,7 +29,8 @@ function readMilestone(repo, number) {
     return milestone?.issues;
   }, { number });
   const issues = nodes.map(({ fullDatabaseId, labels, parent, blockedBy, comments, ...rest }) => ({
-    ...rest, id: Number(fullDatabaseId), labels: labels.nodes.map(({ name }) => name), parent: parent?.number ?? null,
+    ...rest, id: Number(fullDatabaseId), labels: labels.nodes.map(({ name }) => name),
+    labelIds: labels.nodes.map(l => l.id), parent: parent?.number ?? null,
     blockedBy: blockedBy.nodes.map(b => ({ id: Number(b.fullDatabaseId), number: b.number, state: b.state })),
     hasMoreBlockers: blockedBy.totalCount > blockedBy.nodes.length,
     comments: comments.nodes, hasMoreComments: comments.totalCount > comments.nodes.length,
@@ -98,11 +101,14 @@ const addWaves = tasks => {
   return tasks.map(task => ({ ...task, wave: waveOf(task.number) }));
 };
 
+// Every comment on an issue. Reading a milestone gives only the newest 50 of each.
+export const readAllComments = (repo, number) => listAll(repo, ALL_COMMENTS, found => found.issue?.comments, { number });
+
 function readOnce(repo, number) {
   const { title, state, issues } = readMilestone(repo, number);
   const { load, tasks, deliverables, problems } = pickLoad(issues);
   for (const issue of tasks.filter(t => t.hasMoreComments))
-    issue.comments = listAll(repo, ALL_COMMENTS, found => found.issue?.comments, { number: issue.number });
+    issue.comments = readAllComments(repo, issue.number);
 
   const read = tasks.map(issue => readTask(issue, tasks)), loop = findLoop(read.map(({ task }) => task));
   const wrong = [

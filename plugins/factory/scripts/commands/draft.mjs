@@ -7,9 +7,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { createIssues, describe, findLoads, preparePosts, scanTexts } from "../create.mjs";
+import { createIssues, findLoads, preparePosts } from "../create.mjs";
 import { checkDraft } from "../draft.mjs";
 import { checkPlace } from "../identity.mjs";
+import { describe, scanTexts } from "../post.mjs";
 import { readSettings, writeFile } from "./config.mjs";
 
 const USAGE = [
