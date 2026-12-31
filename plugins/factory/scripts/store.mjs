@@ -22,6 +22,7 @@ const ID = /^[0-9a-f-]{36}$/;
 
 const fileOf = folder => join(folder, ".ronkit", "run.json");
 const lockOf = folder => join(folder, ".ronkit", "run.lock");
+const publishLockOf = folder => join(folder, ".ronkit", "publish.lock");
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -80,15 +81,18 @@ function removeDead(path, { id }, until) {
 }
 
 // `work` must be quick and start no other program, because everybody else waits.
-function alone(folder, work) {
-  const lock = lockOf(folder);
-  if (!take(lock, Date.now() + LONGEST_WAIT)) return { problem: "busy" };
+function alone(folder, work, lock = lockOf(folder), longest = LONGEST_WAIT) {
+  if (!take(lock, Date.now() + longest)) return { problem: "busy" };
   try {
     return work();
   } finally {
     rmSync(lock, { force: true });
   }
 }
+
+// For work that takes longer and must not happen twice at once, such as changing GitHub. It holds up only others who call this,
+// and `run.json` can be read and changed meanwhile. Gives what `work` gives, or `{ problem: "busy" }`.
+export const oneAtATime = (folder, seconds, work) => alone(folder, work, publishLockOf(folder), seconds * 1000);
 
 const isRight = saved => {
   if (!isObject(saved) || saved.format !== FORMAT || !isObject(saved.state) || !isObject(saved.settings)) return false;
@@ -154,7 +158,7 @@ function tidy(folder) {
   for (const name of readdirSync(top)) {
     const path = join(top, name);
     if (/^run\.json\.\d+\.tmp$/.test(name)) rmSync(path, { force: true });
-    const holder = /^run\.lock[.-]/.test(name) ? holderOf(path) : null;
+    const holder = /^(?:run|publish)\.lock[.-]/.test(name) ? holderOf(path) : null;
     // An empty one may be just being written, but not for a minute.
     const isLeft = holder && (holder.id ? !isAlive(holder) : Date.now() - (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 60_000);
     if (isLeft) rmSync(path, { force: true });

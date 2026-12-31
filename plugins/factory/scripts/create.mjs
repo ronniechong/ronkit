@@ -5,9 +5,9 @@
 import { createHash } from "node:crypto";
 import { checkPlace } from "./identity.mjs";
 import { allLabels, readStatus, setStatus, taskLabels } from "./labels.mjs";
-import { github, graphql } from "./outside.mjs";
+import { graphql } from "./outside.mjs";
+import { Stop, describe, post, scanTexts, textsIn } from "./post.mjs";
 import { issuePosts, readMarker } from "./posts.mjs";
-import { scan } from "./scan.mjs";
 
 // GitHub refuses more than this.
 const MOST_TASKS = 100;
@@ -23,22 +23,11 @@ const ISSUES = inRepo(", $number: Int!", `milestone(number: $number) {
     fullDatabaseId number title body state stateReason viewerDidAuthor parent { fullDatabaseId }
     labels(first: 100) { nodes { name } } blockedBy(first: ${MOST_BLOCKERS}) { totalCount nodes { fullDatabaseId } } } } }`);
 
-// Its message is for the owner, and never holds a text from GitHub.
-export class Stop extends Error {}
 const AGAIN = "Wait a minute, then run the same again to do the rest";
 
 const lower = text => text.toLowerCase();
 const same = (a, b) => lower(a.normalize("NFC")) === lower(b.normalize("NFC"));
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-
-const textsIn = (where, body) => Object.entries(body).flatMap(([name, value]) =>
-  [value].flat().filter(v => typeof v === "string").map(text => ({ where: `${where}, ${name}`, text })));
-
-// `texts` is a list of `{ where, text }`. Gives a list of `{ where, line, kind, shown }`, empty when all are clean.
-export const scanTexts = (texts, personal) =>
-  texts.flatMap(({ where, text }) => scan(text, personal).map(finding => ({ where, ...finding })));
-
-export const describe = ({ where, line, kind, shown }) => `${where}, line ${line}: ${kind} (${shown})`;
 
 // Everything that would be posted. `draft` is the one given back by the draft check, and `repo` is GitHub's own name for it.
 // Gives `{ posts, texts, fingerprint }`, or `{ problems }`. The fingerprint is different when anything at all is.
@@ -69,13 +58,6 @@ export function preparePosts(draft, load, repo) {
     ...posts.labels.flatMap(label => textsIn("a label", label))
   ];
   return { posts, texts, fingerprint: hash({ repo, load, posts }) };
-}
-
-// The only way to GitHub from here. It scans every time, also what already passed.
-function post(repo, personal, where, method, path, body) {
-  const found = scanTexts(textsIn(where, body), personal);
-  if (found.length) throw new Stop(`not posted, because it may hold something private: ${found.map(describe).join("; ")}`);
-  return github(repo, method, path, body);
 }
 
 // Every node of a list, page by page. `pick` gives the list out of the reply's repository. Throws `Stop` when GitHub does not show it.
@@ -109,7 +91,8 @@ export function findLoads(repo, titles) {
   }
 }
 
-const labelsIn = repo => new Set(listAll(repo, LABELS, r => r.labels).map(({ name }) => lower(name)));
+// The names of the labels that the repo has, in small letters.
+export const labelsIn = repo => new Set(listAll(repo, LABELS, r => r.labels).map(({ name }) => lower(name)));
 
 // The issue of each deliverable and task, by key, with everything about them that is not as it was approved.
 function matchIssues({ deliverables, tasks }, nodes, load) {

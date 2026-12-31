@@ -205,6 +205,7 @@ function pack(pieces, longest) {
 
 // `task`: as it is saved. `title`: of its issue. `pullRequest`: its number, or null. `read`: what the scan and the reader said about
 // each passage by its id, "clean" or "hidden".
+// The hidden marker of each part says since when the log goes, because a log that was lost and began again gives another card.
 // Gives `{ parts, unread }`: the text of each comment, and `{ id, where, text }` for each passage that nobody has read. Those are
 // not shown, so post the card only when `unread` is empty.
 export function makeCard({ task, title, pullRequest, log, read, longest = LONGEST_BODY }) {
@@ -241,7 +242,7 @@ export function makeCard({ task, title, pullRequest, log, read, longest = LONGES
   const parts = pack([...top, ...rounds], longest - RESERVED);
   return {
     parts: parts.map((text, i) => joined([`**Factory** · Report card for #${task.number}${parts.length > 1 ? `, part ${i + 1} of ${parts.length}` : ""}`, text],
-      { kind: "card", task: task.number, part: i + 1, parts: parts.length })),
+      { kind: "card", task: task.number, part: i + 1, parts: parts.length, since: log[0]?.at ?? 0 })),
     unread: [...unread.values()]
   };
 }
